@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from typing import Iterable, Sequence
+from uuid import uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, selectinload
 
@@ -42,6 +43,7 @@ class EntryData:
     end: datetime
     color: str
     entry_type: str = "done"
+    series_id: str | None = None
     attachments: list[str] = field(default_factory=list)
 
 
@@ -217,6 +219,7 @@ def _to_data(entry: Entry) -> EntryData:
         end=entry.end_at,
         color=entry.color or "#5B8DEF",
         entry_type=entry.entry_type or "done",
+        series_id=entry.series_id,
         attachments=[a.path for a in entry.attachments],
     )
 
@@ -262,6 +265,7 @@ def create_entry(
     end: datetime,
     color: str,
     entry_type: str = "done",
+    series_id: str | None = None,
     attachments: Sequence[str] = (),
 ) -> int:
     entry = Entry(
@@ -272,6 +276,7 @@ def create_entry(
         end_at=end,
         color=color,
         entry_type=entry_type if entry_type in ENTRY_TYPES else "done",
+        series_id=series_id,
     )
     _apply_attachments(entry, attachments)
     session.add(entry)
@@ -289,6 +294,8 @@ def update_entry(
     end: datetime,
     color: str,
     entry_type: str | None = None,
+    series_id: str | None = None,
+    detach_series: bool = False,
     attachments: Sequence[str] = (),
 ) -> None:
     entry = session.get(Entry, entry_id)
@@ -301,6 +308,10 @@ def update_entry(
     entry.color = color
     if entry_type in ENTRY_TYPES:
         entry.entry_type = entry_type
+    if detach_series:
+        entry.series_id = None
+    elif series_id is not None:
+        entry.series_id = series_id
     _apply_attachments(entry, attachments)
     session.commit()
 
@@ -319,6 +330,7 @@ def complete_plan_entry(session: Session, plan_id: int) -> int | None:
         end_at=plan.end_at,
         color=plan.color,
         entry_type="done",
+        series_id=plan.series_id,
     )
     done.attachments = [Attachment(path=a.path) for a in plan.attachments]
     session.add(done)
@@ -331,6 +343,152 @@ def delete_entry(session: Session, entry_id: int) -> None:
     if entry is not None:
         session.delete(entry)
         session.commit()
+
+
+# ------------------------------------------------- планы, серии, расписание
+
+def promote_expired_plans(session: Session, profile_id: int | None = None) -> int:
+    """Прошедшие планы (end_at строго раньше текущего момента) → done."""
+    stmt = (
+        update(Entry)
+        .where(Entry.entry_type == "plan", Entry.end_at < datetime.now())
+        .values(entry_type="done")
+    )
+    if profile_id is not None:
+        stmt = stmt.where(Entry.profile_id == profile_id)
+    result = session.execute(stmt)
+    session.commit()
+    return int(result.rowcount or 0)
+
+
+def create_series_entries(
+    session: Session,
+    profile_id: int,
+    *,
+    title: str,
+    comment: str,
+    start: datetime,
+    end: datetime,
+    color: str,
+    start_date: date,
+    end_date: date,
+    weekdays: Sequence[int],
+    entry_type: str = "plan",
+    floor: datetime | None = None,
+    attachments: Sequence[str] = (),
+) -> str | None:
+    """Создать серию планов по дням недели; вернуть series_id (или None)."""
+    days = {int(day) for day in weekdays if 0 <= int(day) <= 6}
+    if not days or end_date < start_date:
+        return None
+
+    floor_dt = floor or datetime.now()
+    duration = end - start
+    if duration <= timedelta(0):
+        return None
+
+    series_id = str(uuid4())
+    kind = entry_type if entry_type in ENTRY_TYPES else "plan"
+    created = 0
+    current = start_date
+    while current <= end_date:
+        if current.weekday() in days:
+            slot_start = datetime.combine(current, start.time())
+            if slot_start >= floor_dt:
+                entry = Entry(
+                    profile_id=profile_id,
+                    title=title.strip(),
+                    comment=comment,
+                    start_at=slot_start,
+                    end_at=slot_start + duration,
+                    color=color,
+                    entry_type=kind,
+                    series_id=series_id,
+                )
+                _apply_attachments(entry, attachments)
+                session.add(entry)
+                created += 1
+        current += timedelta(days=1)
+
+    if not created:
+        session.rollback()
+        return None
+    session.commit()
+    return series_id
+
+
+def update_following_series(
+    session: Session,
+    entry_id: int,
+    *,
+    title: str,
+    comment: str,
+    start: datetime,
+    end: datetime,
+    color: str,
+    attachments: Sequence[str] = (),
+) -> int:
+    """Обновить текущий план и все последующие планы его серии."""
+    entry = session.get(Entry, entry_id)
+    if entry is None:
+        return 0
+
+    series_id = entry.series_id
+    day_floor = datetime.combine(entry.start_at.date(), time.min)
+    rows = [entry]
+    if series_id:
+        stmt = (
+            select(Entry)
+            .where(
+                Entry.profile_id == entry.profile_id,
+                Entry.series_id == series_id,
+                Entry.entry_type == "plan",
+                Entry.start_at >= day_floor,
+            )
+            .order_by(Entry.start_at, Entry.id)
+        )
+        found = session.scalars(stmt).all()
+        if entry not in found:
+            found = [entry, *found]
+        rows = list(found)
+
+    duration = end - start
+    for row in rows:
+        row.title = title.strip()
+        row.comment = comment
+        row.color = color
+        new_start = datetime.combine(row.start_at.date(), start.time())
+        row.start_at = new_start
+        row.end_at = new_start + duration
+    _apply_attachments(entry, attachments)
+    session.commit()
+    return len(rows)
+
+
+def delete_series_from(session: Session, entry_id: int) -> int:
+    """Удалить текущий план и все последующие планы его серии."""
+    entry = session.get(Entry, entry_id)
+    if entry is None:
+        return 0
+
+    series_id = entry.series_id
+    if not series_id:
+        session.delete(entry)
+        session.commit()
+        return 1
+
+    day_floor = datetime.combine(entry.start_at.date(), time.min)
+    stmt = select(Entry).where(
+        Entry.profile_id == entry.profile_id,
+        Entry.series_id == series_id,
+        Entry.start_at >= day_floor,
+        (Entry.entry_type == "plan") | (Entry.id == entry.id),
+    )
+    rows = session.scalars(stmt).all()
+    for row in rows:
+        session.delete(row)
+    session.commit()
+    return len(rows)
 
 
 # ------------------------------------------------- статистика календаря

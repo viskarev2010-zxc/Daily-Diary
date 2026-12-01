@@ -1,4 +1,4 @@
-"""Диалоги записей: создание/просмотр/редактирование и быстрые пресеты."""
+"""Диалоги записей: создание/просмотр/редактирование, серии и пресеты."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QDate, QTime, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QDateEdit,
     QDialog,
     QFileDialog,
@@ -31,6 +32,7 @@ from database import crud
 from ui.palette import COLOR_PALETTE
 
 PLAN_FLOOR_HINT = "Планировать можно с ближайшего целого часа"
+WEEKDAY_LABELS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 
 
 def _field_label(text: str) -> QLabel:
@@ -161,7 +163,7 @@ class AttachmentsEditor(QWidget):
 
 
 class EntryDialog(QDialog):
-    """Создание, просмотр и редактирование записи (plan/done)."""
+    """Создание, просмотр и редактирование записи (plan/done) и серий."""
 
     def __init__(
         self,
@@ -182,11 +184,12 @@ class EntryDialog(QDialog):
         self.entry_type = entry_type if entry_type in crud.ENTRY_TYPES else "done"
         self.completed = False
         self._original_start: datetime | None = None
+        self._series_id: str | None = None
         self._color = default_color or COLOR_PALETTE[0][0]
         self._read_only = False
         self._default_title = default_title
 
-        self.setMinimumWidth(580)
+        self.setMinimumWidth(600)
         self.setModal(True)
 
         self._build_ui()
@@ -246,6 +249,8 @@ class EntryDialog(QDialog):
         self._floor_hint.setVisible(False)
         root.addWidget(self._floor_hint)
 
+        self._build_repeat_section(root)
+
         root.addWidget(_field_label("Цветовой тег"))
         colors_row = QHBoxLayout()
         colors_row.setSpacing(10)
@@ -259,7 +264,7 @@ class EntryDialog(QDialog):
 
         self.comment_edit = QTextEdit()
         self.comment_edit.setPlaceholderText("Комментарий, детали, ощущения…")
-        self.comment_edit.setFixedHeight(112)
+        self.comment_edit.setFixedHeight(96)
         root.addWidget(_field_label("Комментарий"))
         root.addWidget(self.comment_edit)
 
@@ -301,6 +306,51 @@ class EntryDialog(QDialog):
         buttons.addWidget(self._save_btn)
         root.addLayout(buttons)
 
+    def _build_repeat_section(self, root: QVBoxLayout) -> None:
+        self._repeat_check = QCheckBox("Повторять по расписанию")
+        self._repeat_check.setCursor(Qt.PointingHandCursor)
+        self._repeat_check.toggled.connect(self._on_repeat_toggled)
+        root.addWidget(self._repeat_check)
+
+        self._repeat_panel = QFrame()
+        self._repeat_panel.setObjectName("RepeatPanel")
+        self._repeat_panel.setAttribute(Qt.WA_StyledBackground, True)
+        self._repeat_panel.setStyleSheet(
+            "#RepeatPanel { background: #1b2030; border: 1px solid #2a3040;"
+            " border-radius: 8px; }"
+        )
+        panel = QVBoxLayout(self._repeat_panel)
+        panel.setContentsMargins(12, 10, 12, 10)
+        panel.setSpacing(8)
+
+        end_row = QHBoxLayout()
+        end_row.setSpacing(10)
+        end_row.addWidget(_field_label("Повторять до"))
+        self.repeat_end_edit = QDateEdit()
+        self.repeat_end_edit.setCalendarPopup(True)
+        self.repeat_end_edit.setDisplayFormat("dd.MM.yyyy")
+        self.repeat_end_edit.setMinimumWidth(140)
+        self.repeat_end_edit.setDate(QDate.currentDate().addDays(30))
+        end_row.addWidget(self.repeat_end_edit)
+        end_row.addStretch(1)
+        panel.addLayout(end_row)
+
+        panel.addWidget(_field_label("Дни недели"))
+        days_row = QHBoxLayout()
+        days_row.setSpacing(6)
+        self._weekday_checks: list[QCheckBox] = []
+        for index, label in enumerate(WEEKDAY_LABELS):
+            check = QCheckBox(label)
+            check.setCursor(Qt.PointingHandCursor)
+            check.setChecked(index < 6)
+            days_row.addWidget(check)
+            self._weekday_checks.append(check)
+        days_row.addStretch(1)
+        panel.addLayout(days_row)
+
+        self._repeat_panel.setVisible(False)
+        root.addWidget(self._repeat_panel)
+
     def _make_swatch(self, hex_color: str, name: str) -> QPushButton:
         swatch = QPushButton()
         swatch.setObjectName("ColorSwatch")
@@ -340,6 +390,9 @@ class EntryDialog(QDialog):
         self.date_edit.setDate(QDate(day.year, day.month, day.day))
         self.start_edit.setTime(QTime(hour % 24, 0))
         self.end_edit.setTime(QTime((hour + 1) % 24, 0) if hour < 23 else QTime(23, 59))
+        self.repeat_end_edit.setDate(
+            QDate(day.year, day.month, day.day).addDays(30)
+        )
 
         if self._default_title:
             self.title_edit.setText(self._default_title)
@@ -350,14 +403,28 @@ class EntryDialog(QDialog):
             self._color = COLOR_PALETTE[0][0]
 
         self._update_mode_ui()
-        self.title_edit.setFocus()
+        if self._default_title:
+            self.start_edit.setFocus()
+        else:
+            self.title_edit.setFocus()
 
     def _update_mode_ui(self) -> None:
         is_plan = self.entry_type == "plan"
         self._heading.setText("План" if is_plan else "Запись дневника")
         self._floor_hint.setVisible(is_plan and not self._read_only)
         self._complete_btn.setVisible(is_plan and self.entry_id is not None)
+
+        repeat_available = is_plan and self.entry_id is None and not self._read_only
+        self._repeat_check.setVisible(repeat_available)
+        self._repeat_panel.setVisible(repeat_available and self._repeat_check.isChecked())
         self.setWindowTitle(self._window_title())
+
+    def _on_repeat_toggled(self, checked: bool) -> None:
+        self._repeat_panel.setVisible(checked)
+        if checked:
+            base = self.date_edit.date().addDays(30)
+            if self.repeat_end_edit.date() < base:
+                self.repeat_end_edit.setDate(base)
 
     def _load_entry(self) -> None:
         with self.db.session() as session:
@@ -368,6 +435,7 @@ class EntryDialog(QDialog):
 
         self.entry_type = data.entry_type
         self._original_start = data.start
+        self._series_id = data.series_id
         self._read_only = data.entry_type == "plan" and data.start < datetime.now()
 
         self.title_edit.setText(data.title)
@@ -443,6 +511,38 @@ class EntryDialog(QDialog):
                 return None
         return start, end
 
+    def _weekly_selection(self) -> tuple[date, list[int]] | None:
+        end_qdate = self.repeat_end_edit.date()
+        end_date = date(end_qdate.year(), end_qdate.month(), end_qdate.day())
+        weekdays = [
+            index
+            for index, check in enumerate(self._weekday_checks)
+            if check.isChecked()
+        ]
+        if not weekdays:
+            self._error("Выберите хотя бы один день недели.")
+            return None
+        if end_date < self.date_edit.date().toPython():
+            self._error("Дата окончания повтора должна быть не раньше даты начала.")
+            return None
+        return end_date, weekdays
+
+    def _ask_scope(self, title: str, text: str) -> str | None:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle(title)
+        box.setText(text)
+        one_btn = box.addButton("Только этот день", QMessageBox.AcceptRole)
+        next_btn = box.addButton("Этот и все последующие дни", QMessageBox.AcceptRole)
+        box.addButton("Отмена", QMessageBox.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is one_btn:
+            return "one"
+        if clicked is next_btn:
+            return "next"
+        return None
+
     def _save(self) -> None:
         self.error_label.setVisible(False)
         times = self._collect()
@@ -453,17 +553,66 @@ class EntryDialog(QDialog):
         comment = self.comment_edit.toPlainText().strip()
         paths = self.attachments.paths()
 
+        if self.entry_id is None:
+            if self.entry_type == "plan" and self._repeat_check.isChecked():
+                selection = self._weekly_selection()
+                if selection is None:
+                    return
+                end_date, weekdays = selection
+                with self.db.session() as session:
+                    series_id = crud.create_series_entries(
+                        session,
+                        self.profile_id,
+                        title=title,
+                        comment=comment,
+                        start=start,
+                        end=end,
+                        color=self._color,
+                        start_date=start.date(),
+                        end_date=end_date,
+                        weekdays=weekdays,
+                        entry_type="plan",
+                        floor=next_full_hour(),
+                        attachments=paths,
+                    )
+                if series_id is None:
+                    self._error("Нет подходящих дат: выберите дни в будущем периоде.")
+                    return
+            else:
+                with self.db.session() as session:
+                    crud.create_entry(
+                        session,
+                        self.profile_id,
+                        title=title,
+                        comment=comment,
+                        start=start,
+                        end=end,
+                        color=self._color,
+                        entry_type=self.entry_type,
+                        attachments=paths,
+                    )
+            self.accept()
+            return
+
+        scope = "one"
+        if self._series_id:
+            scope = self._ask_scope(
+                "Изменить серию",
+                "Эта запись входит в серию. Что изменить?",
+            )
+            if scope is None:
+                return
+
         with self.db.session() as session:
-            if self.entry_id is None:
-                crud.create_entry(
+            if scope == "next":
+                crud.update_following_series(
                     session,
-                    self.profile_id,
+                    self.entry_id,
                     title=title,
                     comment=comment,
                     start=start,
                     end=end,
                     color=self._color,
-                    entry_type=self.entry_type,
                     attachments=paths,
                 )
             else:
@@ -476,6 +625,7 @@ class EntryDialog(QDialog):
                     end=end,
                     color=self._color,
                     entry_type=self.entry_type,
+                    detach_series=self._series_id is not None,
                     attachments=paths,
                 )
         self.accept()
@@ -491,170 +641,29 @@ class EntryDialog(QDialog):
     def _delete(self) -> None:
         if self.entry_id is None:
             return
-        answer = QMessageBox.question(
-            self,
-            "Удалить запись",
-            "Удалить эту запись? Действие необратимо.",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if answer != QMessageBox.Yes:
-            return
-        with self.db.session() as session:
-            crud.delete_entry(session, self.entry_id)
-        self.accept()
 
-
-class QuickEntryDialog(QDialog):
-    """Компактное добавление записи по пресету: только дата и интервал."""
-
-    def __init__(
-        self,
-        db,
-        profile_id: int,
-        title: str,
-        color: str,
-        entry_type: str = "done",
-        default_date: date | None = None,
-        default_hour: int | None = None,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.db = db
-        self.profile_id = profile_id
-        self._title = title
-        self._color = color or COLOR_PALETTE[0][0]
-        self._entry_type = entry_type if entry_type in crud.ENTRY_TYPES else "done"
-
-        self.setWindowTitle(f"Быстрая запись — {title}")
-        self.setMinimumWidth(430)
-        self.setModal(True)
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(22, 20, 22, 18)
-        root.setSpacing(12)
-
-        head = QHBoxLayout()
-        head.setSpacing(10)
-        dot = QLabel("●")
-        dot.setStyleSheet(
-            f"color: {self._color}; font-size: 14pt; background: transparent;"
-        )
-        name = QLabel(title)
-        name.setObjectName("SectionTitle")
-        head.addWidget(dot)
-        head.addWidget(name)
-        head.addStretch(1)
-        root.addLayout(head)
-
-        caption = QLabel(
-            "Планирование" if self._entry_type == "plan" else "Быстрая запись"
-        )
-        caption.setObjectName("Hint")
-        root.addWidget(caption)
-
-        row = QHBoxLayout()
-        row.setSpacing(12)
-
-        floor = next_full_hour()
-        if self._entry_type == "plan":
-            day = default_date or floor.date()
-            hour = default_hour if default_hour is not None else floor.hour
-            if datetime(day.year, day.month, day.day, hour) < floor:
-                day, hour = floor.date(), floor.hour
+        scope = "one"
+        if self._series_id:
+            scope = self._ask_scope(
+                "Удалить из серии",
+                "Эта запись входит в серию. Что удалить?",
+            )
+            if scope is None:
+                return
         else:
-            day = default_date or date.today()
-            hour = default_hour if default_hour is not None else datetime.now().hour
-
-        self.date_edit = QDateEdit()
-        self.date_edit.setCalendarPopup(True)
-        self.date_edit.setDisplayFormat("dd.MM.yyyy")
-        self.date_edit.setDate(QDate(day.year, day.month, day.day))
-
-        self.start_edit = QTimeEdit()
-        self.start_edit.setDisplayFormat("HH:mm")
-        self.start_edit.setTime(QTime(hour % 24, 0))
-
-        self.end_edit = QTimeEdit()
-        self.end_edit.setDisplayFormat("HH:mm")
-        self.end_edit.setTime(
-            QTime((hour + 1) % 24, 0) if hour < 23 else QTime(23, 59)
-        )
-
-        for widget, text in (
-            (self.date_edit, "Дата"),
-            (self.start_edit, "Начало"),
-            (self.end_edit, "Окончание"),
-        ):
-            column = QVBoxLayout()
-            column.setSpacing(4)
-            column.addWidget(_field_label(text))
-            column.addWidget(widget)
-            row.addLayout(column, 1)
-        root.addLayout(row)
-
-        if self._entry_type == "plan":
-            hint = QLabel(PLAN_FLOOR_HINT)
-            hint.setObjectName("Hint")
-            root.addWidget(hint)
-
-        self.error_label = QLabel("")
-        self.error_label.setObjectName("Error")
-        self.error_label.setVisible(False)
-        root.addWidget(self.error_label)
-
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        cancel_btn = QPushButton("Отмена")
-        cancel_btn.clicked.connect(self.reject)
-        save_btn = QPushButton("Сохранить")
-        save_btn.setObjectName("Primary")
-        save_btn.setDefault(True)
-        save_btn.clicked.connect(self._save)
-        buttons.addWidget(cancel_btn)
-        buttons.addWidget(save_btn)
-        root.addLayout(buttons)
-
-        self.end_edit.returnPressed.connect(self._save)
-
-    def _save(self) -> None:
-        self.error_label.setVisible(False)
-        qdate = self.date_edit.date()
-        start_time = self.start_edit.time()
-        end_time = self.end_edit.time()
-
-        start = datetime(
-            qdate.year(), qdate.month(), qdate.day(),
-            start_time.hour(), start_time.minute(),
-        )
-        end = datetime(
-            qdate.year(), qdate.month(), qdate.day(),
-            end_time.hour(), end_time.minute(),
-        )
-        if end <= start:
-            self.error_label.setText("Время окончания должно быть позже начала.")
-            self.error_label.setVisible(True)
-            return
-
-        if self._entry_type == "plan":
-            floor = next_full_hour()
-            if start < floor:
-                self.error_label.setText(
-                    f"Планировать можно с {floor:%d.%m в %H:%M}."
-                )
-                self.error_label.setVisible(True)
+            answer = QMessageBox.question(
+                self,
+                "Удалить запись",
+                "Удалить эту запись? Действие необратимо.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
                 return
 
         with self.db.session() as session:
-            crud.create_entry(
-                session,
-                self.profile_id,
-                title=self._title,
-                comment="",
-                start=start,
-                end=end,
-                color=self._color,
-                entry_type=self._entry_type,
-                attachments=(),
-            )
+            if scope == "next":
+                crud.delete_series_from(session, self.entry_id)
+            else:
+                crud.delete_entry(session, self.entry_id)
         self.accept()

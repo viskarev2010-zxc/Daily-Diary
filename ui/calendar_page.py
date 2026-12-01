@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from core.time_utils import next_full_hour
 from database import crud
 from database.crud import EntryData
-from ui.entry_dialog import EntryDialog, QuickEntryDialog
+from ui.entry_dialog import EntryDialog
 from ui.presets_dialog import PresetsDialog
 
 HOUR_HEIGHT = 56
@@ -535,21 +535,23 @@ class CalendarPage(QWidget):
 
     def _quick_add(self, preset) -> None:
         day, hour = self._default_slot()
-        dialog = QuickEntryDialog(
+        dialog = EntryDialog(
             self.db,
             self.profile.id,
-            preset.title,
-            preset.color_hex,
-            entry_type=self._mode,
             default_date=day,
             default_hour=hour,
+            entry_type=self._mode,
+            default_title=preset.title,
+            default_color=preset.color_hex,
             parent=self,
         )
         if dialog.exec() == QDialog.Accepted:
+            selected = dialog.date_edit.date()
+            chosen = date(selected.year(), selected.month(), selected.day())
             if not (
-                self._week_start <= day <= self._week_start + timedelta(days=6)
+                self._week_start <= chosen <= self._week_start + timedelta(days=6)
             ):
-                self._week_start = _week_start_of(day)
+                self._week_start = _week_start_of(chosen)
                 self._refresh_week()
             else:
                 self.reload()
@@ -590,6 +592,7 @@ class CalendarPage(QWidget):
         start = datetime.combine(self._week_start, time.min)
         end = start + timedelta(days=7)
         with self.db.session() as session:
+            crud.promote_expired_plans(session, self.profile.id)
             entries = crud.list_entries(session, self.profile.id, start, end)
 
         for index, column in enumerate(self.timeline.columns):

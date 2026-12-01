@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QDialog
 
 from core.active_session import clear_active_profile, set_active_profile
 from core.paths import data_dir
+from database import crud
 from database.connection import Database
 from ui.login_window import LoginWindow
 from ui.main_window import MainWindow
@@ -23,6 +24,10 @@ def main() -> int:
 
     data_dir().mkdir(parents=True, exist_ok=True)
     db = Database()
+
+    # Прошедшие планы автоматически становятся выполненными.
+    with db.session() as session:
+        crud.promote_expired_plans(session)
 
     # Вход → главное окно → (при смене профиля) снова вход.
     while True:

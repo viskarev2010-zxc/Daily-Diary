@@ -75,6 +75,7 @@ class Entry(Base):
     entry_type: Mapped[str] = mapped_column(
         String(10), default="done", server_default="done", index=True
     )
+    series_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow)
 
     profile: Mapped["Profile"] = relationship(back_populates="entries")

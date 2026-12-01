@@ -41,7 +41,7 @@ class Database:
         cursor.close()
 
     def _migrate(self) -> None:
-        """Добавить entry_type в существующую БД (idempotent)."""
+        """Добавить недостающие колонки в существующую БД (idempotent)."""
         with self.engine.begin() as connection:
             columns = {
                 row[1]
@@ -51,6 +51,14 @@ class Database:
                 connection.exec_driver_sql(
                     "ALTER TABLE entries ADD COLUMN entry_type VARCHAR(10)"
                     " NOT NULL DEFAULT 'done'"
+                )
+            if "series_id" not in columns:
+                connection.exec_driver_sql(
+                    "ALTER TABLE entries ADD COLUMN series_id VARCHAR(36)"
+                )
+                connection.exec_driver_sql(
+                    "CREATE INDEX IF NOT EXISTS ix_entries_series_id"
+                    " ON entries (series_id)"
                 )
 
     def _seed_presets(self) -> None:
