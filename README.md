@@ -1,0 +1,54 @@
+# Daily Diary
+
+Десктопный дневник времени: PySide6 + SQLite (SQLAlchemy 2.0) + фоновый трекер активности.
+
+## Установка и запуск
+
+```
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python main.py
+```
+
+Без активации: `.venv\Scripts\python.exe main.py`
+
+## Структура
+
+```
+main.py            точка входа (БД + окна + active_session.json)
+tracker.py         фоновый трекер активности (WinAPI через ctypes)
+requirements.txt   зависимости
+.venv/             виртуальное окружение (в проект не входит)
+database/          connection.py (SQLite WAL), models.py, crud.py
+core/              paths.py, security.py (PBKDF2), system_utils.py (Проводник),
+                   active_session.py, tracker_state.py, time_utils.py
+ui/                theme.qss, styles.py, login_window.py, main_window.py,
+                   calendar_page.py (недельный таймлайн), entry_dialog.py,
+                   stats_page.py (статистика + управление трекером)
+```
+
+БД: `diary.db` в папке проекта, иначе `%LOCALAPPDATA%\DailyDiary\diary.db`.
+Пароли профилей хранятся только как PBKDF2-HMAC-SHA256 (соль 16 байт, 240 000 итераций).
+Вложения — абсолютные пути к файлам, файлы не копируются.
+
+## Трекер активности
+
+- Кнопка «Запустить / Остановить» на вкладке «Статистика» или вручную:
+  `.venv\Scripts\pythonw.exe tracker.py`
+- Опрос активного окна раз в 5 секунд (`GetForegroundWindow` + `QueryFullProcessImageNameW`),
+  заголовок вкладки браузера очищается от суффикса « - Google Chrome».
+- AFK-пауза после 5 минут без ввода (`GetLastInputInfo`), сбор только при наличии
+  `active_session.json` (создаётся при входе в профиль, удаляется при выходе).
+- Сброс накопленных секунд в `diary.db` раз в 60 секунд одной транзакцией
+  (UPSERT с суммированием по `(profile_id, date, app_name, window_title)`).
+- Лог: `tracker.log` в папке данных.
+
+### Автозапуск в Windows
+
+1. `Win+R` → `shell:startup` (откроется папка автозагрузки).
+2. Создать ярлык:
+   - объект: `"D:\Program Files\Daily Diary\.venv\Scripts\pythonw.exe" "D:\Program Files\Daily Diary\tracker.py"`
+   - рабочая папка: `D:\Program Files\Daily Diary`
+3. Положить ярлык в открытую папку автозагрузки
+   (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`).

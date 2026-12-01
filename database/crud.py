@@ -1,0 +1,492 @@
+"""CRUD-операции поверх SQLAlchemy. UI работает только с DTO."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Iterable, Sequence
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session, selectinload
+
+from core.security import hash_password, make_salt, verify_password
+from database.models import ActivityLog, Attachment, Entry, Profile, QuickPreset
+
+DEFAULT_PRESETS: tuple[tuple[str, str], ...] = (
+    ("Учеба", "#3b82f6"),
+    ("Отдых", "#10b981"),
+)
+ENTRY_TYPES = ("plan", "done")
+
+
+@dataclass(frozen=True)
+class ProfileData:
+    id: int
+    name: str
+
+
+@dataclass(frozen=True)
+class PresetData:
+    id: int
+    title: str
+    color_hex: str
+
+
+@dataclass
+class EntryData:
+    id: int
+    title: str
+    comment: str
+    start: datetime
+    end: datetime
+    color: str
+    entry_type: str = "done"
+    attachments: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class AppUsage:
+    app_name: str
+    seconds: int
+
+
+@dataclass(frozen=True)
+class WindowUsage:
+    app_name: str
+    window_title: str
+    seconds: int
+
+
+@dataclass(frozen=True)
+class TitleUsage:
+    title: str
+    seconds: int
+
+
+@dataclass(frozen=True)
+class DoneEntry:
+    id: int
+    title: str
+    comment: str
+    start: datetime
+    end: datetime
+    color: str
+    seconds: int
+
+
+@dataclass(frozen=True)
+class CalendarStats:
+    total_seconds: int
+    titles: list[TitleUsage]
+    entries: list[DoneEntry]
+
+
+# ---------------------------------------------------------------- профили
+
+def list_profiles(session: Session) -> list[ProfileData]:
+    rows = session.scalars(select(Profile).order_by(Profile.name)).all()
+    return [ProfileData(p.id, p.name) for p in rows]
+
+
+def get_profile(session: Session, profile_id: int) -> ProfileData | None:
+    profile = session.get(Profile, profile_id)
+    return ProfileData(profile.id, profile.name) if profile else None
+
+
+def create_profile(session: Session, name: str, password: str) -> ProfileData:
+    name = name.strip()
+    if not name:
+        raise ValueError("Имя профиля не может быть пустым.")
+    if len(password) < 4:
+        raise ValueError("Пароль или PIN должен содержать минимум 4 символа.")
+
+    existing = session.scalars(select(Profile.name)).all()
+    if any(n.casefold() == name.casefold() for n in existing):
+        raise ValueError(f"Профиль «{name}» уже существует.")
+
+    salt = make_salt()
+    profile = Profile(
+        name=name,
+        salt=salt,
+        password_hash=hash_password(password, salt),
+    )
+    session.add(profile)
+    session.commit()
+
+    ensure_default_presets(session, profile.id)
+    return ProfileData(profile.id, profile.name)
+
+
+def authenticate(session: Session, profile_id: int, password: str) -> ProfileData | None:
+    profile = session.get(Profile, profile_id)
+    if profile is None:
+        return None
+    if not verify_password(password, profile.salt, profile.password_hash):
+        return None
+    return ProfileData(profile.id, profile.name)
+
+
+def delete_profile(session: Session, profile_id: int) -> None:
+    profile = session.get(Profile, profile_id)
+    if profile is not None:
+        session.delete(profile)
+        session.commit()
+
+
+def rename_profile(session: Session, profile_id: int, name: str) -> None:
+    profile = session.get(Profile, profile_id)
+    if profile is None:
+        return
+    profile.name = name.strip()
+    session.commit()
+
+
+# ---------------------------------------------------------------- пресеты
+
+def list_presets(session: Session, profile_id: int) -> list[PresetData]:
+    rows = session.scalars(
+        select(QuickPreset)
+        .where(QuickPreset.profile_id == profile_id)
+        .order_by(QuickPreset.id)
+    ).all()
+    return [PresetData(p.id, p.title, p.color_hex) for p in rows]
+
+
+def add_preset(
+    session: Session, profile_id: int, title: str, color_hex: str
+) -> PresetData:
+    title = " ".join(title.split())
+    if not title:
+        raise ValueError("Название пресета не может быть пустым.")
+    if len(title) > 64:
+        raise ValueError("Название пресета слишком длинное (макс. 64).")
+
+    existing = session.scalars(
+        select(QuickPreset.title).where(QuickPreset.profile_id == profile_id)
+    ).all()
+    if any(t.casefold() == title.casefold() for t in existing):
+        raise ValueError(f"Пресет «{title}» уже существует.")
+
+    preset = QuickPreset(
+        profile_id=profile_id, title=title, color_hex=color_hex or "#3b82f6"
+    )
+    session.add(preset)
+    session.commit()
+    return PresetData(preset.id, preset.title, preset.color_hex)
+
+
+def delete_preset(session: Session, preset_id: int) -> None:
+    preset = session.get(QuickPreset, preset_id)
+    if preset is not None:
+        session.delete(preset)
+        session.commit()
+
+
+def ensure_default_presets(session: Session, profile_id: int) -> None:
+    """Создать дефолтные пресеты, если у профиля их нет."""
+    count = session.scalar(
+        select(func.count(QuickPreset.id)).where(QuickPreset.profile_id == profile_id)
+    )
+    if count:
+        return
+    session.add_all(
+        [
+            QuickPreset(profile_id=profile_id, title=title, color_hex=color)
+            for title, color in DEFAULT_PRESETS
+        ]
+    )
+    session.commit()
+
+
+def ensure_default_presets_all(session: Session) -> None:
+    """Дефолтные пресеты для всех существующих профилей с пустым списком."""
+    profile_ids = session.scalars(select(Profile.id)).all()
+    for profile_id in profile_ids:
+        ensure_default_presets(session, profile_id)
+
+
+# ---------------------------------------------------------------- записи
+
+def _to_data(entry: Entry) -> EntryData:
+    return EntryData(
+        id=entry.id,
+        title=entry.title,
+        comment=entry.comment or "",
+        start=entry.start_at,
+        end=entry.end_at,
+        color=entry.color or "#5B8DEF",
+        entry_type=entry.entry_type or "done",
+        attachments=[a.path for a in entry.attachments],
+    )
+
+
+def list_entries(
+    session: Session, profile_id: int, start: datetime, end: datetime
+) -> list[EntryData]:
+    """Записи профиля (plan и done), пересекающиеся с интервалом [start, end)."""
+    stmt = (
+        select(Entry)
+        .where(
+            Entry.profile_id == profile_id,
+            Entry.start_at < end,
+            Entry.end_at > start,
+        )
+        .options(selectinload(Entry.attachments))
+        .order_by(Entry.start_at, Entry.id)
+    )
+    return [_to_data(e) for e in session.scalars(stmt).all()]
+
+
+def get_entry(session: Session, entry_id: int) -> EntryData | None:
+    entry = session.get(Entry, entry_id, options=[selectinload(Entry.attachments)])
+    return _to_data(entry) if entry else None
+
+
+def _apply_attachments(entry: Entry, paths: Sequence[str]) -> None:
+    unique: list[str] = []
+    for path in paths:
+        path = str(path).strip()
+        if path and path not in unique:
+            unique.append(path)
+    entry.attachments = [Attachment(path=p) for p in unique]
+
+
+def create_entry(
+    session: Session,
+    profile_id: int,
+    *,
+    title: str,
+    comment: str,
+    start: datetime,
+    end: datetime,
+    color: str,
+    entry_type: str = "done",
+    attachments: Sequence[str] = (),
+) -> int:
+    entry = Entry(
+        profile_id=profile_id,
+        title=title.strip(),
+        comment=comment,
+        start_at=start,
+        end_at=end,
+        color=color,
+        entry_type=entry_type if entry_type in ENTRY_TYPES else "done",
+    )
+    _apply_attachments(entry, attachments)
+    session.add(entry)
+    session.commit()
+    return entry.id
+
+
+def update_entry(
+    session: Session,
+    entry_id: int,
+    *,
+    title: str,
+    comment: str,
+    start: datetime,
+    end: datetime,
+    color: str,
+    entry_type: str | None = None,
+    attachments: Sequence[str] = (),
+) -> None:
+    entry = session.get(Entry, entry_id)
+    if entry is None:
+        return
+    entry.title = title.strip()
+    entry.comment = comment
+    entry.start_at = start
+    entry.end_at = end
+    entry.color = color
+    if entry_type in ENTRY_TYPES:
+        entry.entry_type = entry_type
+    _apply_attachments(entry, attachments)
+    session.commit()
+
+
+def complete_plan_entry(session: Session, plan_id: int) -> int | None:
+    """Создать копию плана со статусом done; исходный план остаётся в базе."""
+    plan = session.get(Entry, plan_id, options=[selectinload(Entry.attachments)])
+    if plan is None or plan.entry_type != "plan":
+        return None
+
+    done = Entry(
+        profile_id=plan.profile_id,
+        title=plan.title,
+        comment=plan.comment,
+        start_at=plan.start_at,
+        end_at=plan.end_at,
+        color=plan.color,
+        entry_type="done",
+    )
+    done.attachments = [Attachment(path=a.path) for a in plan.attachments]
+    session.add(done)
+    session.commit()
+    return done.id
+
+
+def delete_entry(session: Session, entry_id: int) -> None:
+    entry = session.get(Entry, entry_id)
+    if entry is not None:
+        session.delete(entry)
+        session.commit()
+
+
+# ------------------------------------------------- статистика календаря
+
+def calendar_stats(
+    session: Session, profile_id: int, start: datetime, end: datetime
+) -> CalendarStats:
+    """Выполненные записи за [start, end): общее время, группы по названию, список."""
+    stmt = (
+        select(Entry)
+        .where(
+            Entry.profile_id == profile_id,
+            Entry.entry_type == "done",
+            Entry.start_at < end,
+            Entry.end_at > start,
+        )
+        .order_by(Entry.start_at, Entry.id)
+    )
+
+    total = 0
+    groups: dict[str, list] = {}
+    entries: list[DoneEntry] = []
+
+    for entry in session.scalars(stmt).all():
+        left = max(entry.start_at, start)
+        right = min(entry.end_at, end)
+        seconds = int((right - left).total_seconds())
+        if seconds <= 0:
+            continue
+
+        title = " ".join((entry.title or "").split()) or "Без названия"
+        key = title.casefold()
+        if key not in groups:
+            groups[key] = [title, 0]
+        groups[key][1] += seconds
+
+        total += seconds
+        entries.append(
+            DoneEntry(
+                id=entry.id,
+                title=title,
+                comment=entry.comment or "",
+                start=left,
+                end=right,
+                color=entry.color or "#5B8DEF",
+                seconds=seconds,
+            )
+        )
+
+    titles = sorted(
+        (TitleUsage(name, seconds) for name, seconds in groups.values()),
+        key=lambda item: item.seconds,
+        reverse=True,
+    )
+    return CalendarStats(total_seconds=total, titles=titles, entries=entries)
+
+
+# ------------------------------------------------------- активность (трекер)
+
+def add_activity_batch(
+    session: Session,
+    rows: Iterable[tuple[int, date, str, str, int]],
+) -> None:
+    """Батч-запись секунд: UPSERT с суммированием одинаковых ключей за день."""
+    values = [
+        {
+            "profile_id": profile_id,
+            "date": day,
+            "app_name": app_name,
+            "window_title": window_title,
+            "duration_sec": int(seconds),
+        }
+        for profile_id, day, app_name, window_title, seconds in rows
+        if seconds > 0
+    ]
+    if not values:
+        return
+
+    stmt = sqlite_insert(ActivityLog).values(values)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["profile_id", "date", "app_name", "window_title"],
+        set_={"duration_sec": ActivityLog.duration_sec + stmt.excluded.duration_sec},
+    )
+    session.execute(stmt)
+    session.commit()
+
+
+def activity_apps(
+    session: Session, profile_id: int, start: date, end: date
+) -> list[AppUsage]:
+    """Суммарное время по приложениям за диапазон дат (включительно)."""
+    total = func.sum(ActivityLog.duration_sec)
+    stmt = (
+        select(ActivityLog.app_name, total)
+        .where(
+            ActivityLog.profile_id == profile_id,
+            ActivityLog.date >= start,
+            ActivityLog.date <= end,
+        )
+        .group_by(ActivityLog.app_name)
+        .order_by(total.desc())
+    )
+    return [AppUsage(app, int(seconds or 0)) for app, seconds in session.execute(stmt)]
+
+
+def activity_windows(
+    session: Session, profile_id: int, start: date, end: date, limit: int = 25
+) -> list[WindowUsage]:
+    """Топ окон/вкладок (app_name + window_title) за диапазон дат."""
+    total = func.sum(ActivityLog.duration_sec)
+    stmt = (
+        select(ActivityLog.app_name, ActivityLog.window_title, total)
+        .where(
+            ActivityLog.profile_id == profile_id,
+            ActivityLog.date >= start,
+            ActivityLog.date <= end,
+        )
+        .group_by(ActivityLog.app_name, ActivityLog.window_title)
+        .order_by(total.desc())
+        .limit(limit)
+    )
+    return [
+        WindowUsage(app, title or "", int(seconds or 0))
+        for app, title, seconds in session.execute(stmt)
+    ]
+
+
+def activity_total(session: Session, profile_id: int, start: date, end: date) -> int:
+    """Общее активное время за диапазон дат."""
+    stmt = select(func.sum(ActivityLog.duration_sec)).where(
+        ActivityLog.profile_id == profile_id,
+        ActivityLog.date >= start,
+        ActivityLog.date <= end,
+    )
+    return int(session.scalar(stmt) or 0)
+
+
+def activity_days(
+    session: Session, profile_id: int, start: date, end: date
+) -> list[tuple[date, int]]:
+    """Время по дням — для будущих графиков и статистики."""
+    total = func.sum(ActivityLog.duration_sec)
+    stmt = (
+        select(ActivityLog.date, total)
+        .where(
+            ActivityLog.profile_id == profile_id,
+            ActivityLog.date >= start,
+            ActivityLog.date <= end,
+        )
+        .group_by(ActivityLog.date)
+        .order_by(ActivityLog.date)
+    )
+    return [(day, int(seconds or 0)) for day, seconds in session.execute(stmt)]
+
+
+def clear_activity(session: Session, profile_id: int) -> None:
+    """Удалить всю статистику активности профиля."""
+    session.execute(delete(ActivityLog).where(ActivityLog.profile_id == profile_id))
+    session.commit()

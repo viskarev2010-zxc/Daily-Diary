@@ -1,0 +1,487 @@
+/* Daily Diary — тёмная тема */
+
+QWidget {
+    color: #e6e9f2;
+    font-family: "Segoe UI", "Inter", "Noto Sans", sans-serif;
+    font-size: 10pt;
+}
+
+QMainWindow, QDialog {
+    background: #14161d;
+}
+
+QToolTip {
+    background: #232838;
+    color: #e6e9f2;
+    border: 1px solid #333c54;
+    padding: 4px 8px;
+    border-radius: 6px;
+}
+
+/* ---------- подписи ---------- */
+
+QLabel#BrandTitle {
+    font-size: 16pt;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+QLabel#BrandSub {
+    color: #7d869b;
+    font-size: 8.5pt;
+    letter-spacing: 1px;
+}
+
+QLabel#FieldLabel {
+    color: #8b93a7;
+    font-size: 8.5pt;
+}
+
+QLabel#Error {
+    color: #ef7a7e;
+    font-size: 9pt;
+}
+
+QLabel#WeekRange {
+    font-size: 13pt;
+    font-weight: 600;
+    color: #f2f5fc;
+}
+
+QLabel#Hint {
+    color: #7d869b;
+    font-size: 9pt;
+}
+
+QLabel#HeroTitle {
+    font-size: 26pt;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+QLabel#HeroText {
+    color: #8b93a7;
+    font-size: 10pt;
+}
+
+QLabel#SectionTitle {
+    font-size: 12pt;
+    font-weight: 600;
+    color: #f2f5fc;
+}
+
+/* ---------- панели ---------- */
+
+QFrame#Sidebar {
+    background: #181b24;
+    border-right: 1px solid #232838;
+}
+
+QFrame#LoginHero {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #1b2135, stop:1 #14161d);
+    border-right: 1px solid #232838;
+}
+
+QFrame#Card, QFrame#ProfileCard, QFrame#EntryCard {
+    background: #1a1e29;
+    border: 1px solid #242938;
+    border-radius: 12px;
+}
+
+QFrame#AttachRow {
+    background: #1a1e29;
+    border: 1px solid #242938;
+    border-radius: 8px;
+}
+
+QFrame#DayColumn {
+    background: #151922;
+    border-left: 1px solid #1f2433;
+}
+
+QFrame#Separator {
+    background: #242938;
+    max-height: 1px;
+    border: none;
+}
+
+/* ---------- кнопки ---------- */
+
+QPushButton {
+    background: #232838;
+    border: 1px solid #2e3548;
+    border-radius: 8px;
+    padding: 7px 14px;
+    color: #dfe4f0;
+}
+
+QPushButton:hover {
+    background: #2a3145;
+    border-color: #3a4560;
+}
+
+QPushButton:pressed {
+    background: #1e2331;
+}
+
+QPushButton:disabled {
+    color: #565e70;
+    background: #1b1f2a;
+    border-color: #232838;
+}
+
+QPushButton#Primary {
+    background: #4f7cf0;
+    border: 1px solid #4f7cf0;
+    color: #ffffff;
+    font-weight: 600;
+}
+
+QPushButton#Primary:hover {
+    background: #5f8bf5;
+    border-color: #5f8bf5;
+}
+
+QPushButton#Primary:pressed {
+    background: #3f6ad8;
+}
+
+QPushButton#Danger {
+    background: transparent;
+    border: 1px solid #3d2a30;
+    color: #e5686c;
+}
+
+QPushButton#Danger:hover {
+    background: #2a1c22;
+    border-color: #5a3540;
+}
+
+QPushButton#Ghost {
+    background: transparent;
+    border: 1px solid transparent;
+    color: #98a2b8;
+}
+
+QPushButton#Ghost:hover {
+    background: #222736;
+    color: #e6e9f2;
+}
+
+QPushButton#NavItem {
+    text-align: left;
+    padding: 9px 14px;
+    background: transparent;
+    border: none;
+    border-left: 3px solid transparent;
+    border-radius: 8px;
+    color: #aab2c5;
+    font-size: 10pt;
+}
+
+QPushButton#NavItem:hover {
+    background: #202533;
+    color: #e6e9f2;
+}
+
+QPushButton#NavItem:checked {
+    background: #232c45;
+    border-left: 3px solid #4f7cf0;
+    color: #ffffff;
+    font-weight: 600;
+}
+
+QPushButton#NavItem:disabled {
+    color: #5a6274;
+    background: transparent;
+}
+
+QPushButton#ColorSwatch {
+    border: 2px solid transparent;
+    border-radius: 14px;
+    min-width: 24px;
+    max-width: 24px;
+    min-height: 24px;
+    max-height: 24px;
+    padding: 0;
+}
+
+QPushButton#ColorSwatch:checked {
+    border: 2px solid #ffffff;
+}
+
+QPushButton#IconButton {
+    padding: 0;
+    min-width: 32px;
+    max-width: 32px;
+    min-height: 32px;
+    max-height: 32px;
+    font-size: 13pt;
+}
+
+/* ---------- поля ввода ---------- */
+
+QLineEdit, QTextEdit, QPlainTextEdit, QTimeEdit, QDateEdit, QSpinBox, QComboBox {
+    background: #1c2130;
+    border: 1px solid #2c3347;
+    border-radius: 8px;
+    padding: 7px 10px;
+    color: #e6e9f2;
+    selection-background-color: #4f7cf0;
+    selection-color: #ffffff;
+}
+
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus,
+QTimeEdit:focus, QDateEdit:focus, QSpinBox:focus, QComboBox:focus {
+    border-color: #4f7cf0;
+}
+
+QLineEdit:disabled, QTextEdit:disabled {
+    color: #6a7285;
+}
+
+QComboBox::drop-down {
+    border: none;
+    width: 22px;
+}
+
+QComboBox QAbstractItemView {
+    background: #1c2130;
+    border: 1px solid #2c3347;
+    border-radius: 8px;
+    selection-background-color: #2c3652;
+    outline: none;
+}
+
+QTimeEdit::up-button, QTimeEdit::down-button,
+QDateEdit::up-button, QDateEdit::down-button {
+    width: 16px;
+    border: none;
+    background: transparent;
+}
+
+/* ---------- списки ---------- */
+
+QListWidget {
+    background: #161a23;
+    border: 1px solid #242938;
+    border-radius: 10px;
+    padding: 6px;
+    outline: none;
+}
+
+QListWidget::item {
+    padding: 10px 12px;
+    border-radius: 8px;
+    margin: 2px;
+    color: #cfd6e6;
+}
+
+QListWidget::item:hover {
+    background: #1d2331;
+}
+
+QListWidget::item:selected {
+    background: #232c45;
+    color: #ffffff;
+}
+
+/* ---------- календарь ---------- */
+
+QCalendarWidget QWidget {
+    alternate-background-color: #1c2130;
+    color: #e6e9f2;
+}
+
+QCalendarWidget QToolButton {
+    color: #e6e9f2;
+    background: transparent;
+    border: none;
+    padding: 4px 8px;
+}
+
+QCalendarWidget QToolButton:hover {
+    background: #232c45;
+    border-radius: 6px;
+}
+
+QCalendarWidget QAbstractItemView:enabled {
+    background: #161a23;
+    color: #dfe4f0;
+    selection-background-color: #4f7cf0;
+    selection-color: #ffffff;
+}
+
+QCalendarWidget QMenu {
+    background: #1c2130;
+    color: #e6e9f2;
+}
+
+/* ---------- прокрутка ---------- */
+
+QScrollArea {
+    background: transparent;
+    border: none;
+}
+
+QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+
+QScrollBar:vertical {
+    background: transparent;
+    width: 12px;
+    margin: 2px;
+}
+
+QScrollBar::handle:vertical {
+    background: #333b50;
+    border-radius: 4px;
+    min-height: 32px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: #445070;
+}
+
+QScrollBar:horizontal {
+    background: transparent;
+    height: 12px;
+    margin: 2px;
+}
+
+QScrollBar::handle:horizontal {
+    background: #333b50;
+    border-radius: 4px;
+    min-width: 32px;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background: #445070;
+}
+
+QScrollBar::add-line, QScrollBar::sub-line,
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: none;
+    border: none;
+    width: 0;
+    height: 0;
+}
+
+/* ---------- меню и сообщения ---------- */
+
+QMenu {
+    background: #1c2130;
+    border: 1px solid #2c3347;
+    border-radius: 8px;
+    padding: 6px;
+}
+
+QMenu::item {
+    padding: 6px 18px;
+    border-radius: 6px;
+}
+
+QMenu::item:selected {
+    background: #232c45;
+}
+
+QMessageBox {
+    background: #171b24;
+}
+
+QMessageBox QLabel {
+    color: #e6e9f2;
+}
+
+QPushButton:default {
+    border-color: #4f7cf0;
+}
+
+QWidget#HourCell {
+    background: transparent;
+    border-bottom: 1px solid #1f2433;
+}
+
+QWidget#HourCell:hover {
+    background: #1b2030;
+}
+
+/* ---------- статистика ---------- */
+
+QPushButton#Segment {
+    background: transparent;
+    border: 1px solid transparent;
+    color: #98a2b8;
+    padding: 6px 14px;
+}
+
+QPushButton#Segment:hover {
+    background: #202533;
+    color: #e6e9f2;
+}
+
+QPushButton#Segment:checked {
+    background: #232c45;
+    border: 1px solid #33405e;
+    color: #ffffff;
+    font-weight: 600;
+}
+
+QLabel#CardTitle {
+    font-size: 11pt;
+    font-weight: 600;
+    color: #f2f5fc;
+}
+
+QLabel#StatValue {
+    font-size: 26pt;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+QProgressBar {
+    background: #232838;
+    border: none;
+    border-radius: 3px;
+}
+
+QProgressBar::chunk {
+    background: #4f7cf0;
+    border-radius: 3px;
+}
+
+QTableWidget {
+    background: transparent;
+    border: none;
+    gridline-color: #242938;
+    selection-background-color: #232c45;
+    selection-color: #ffffff;
+    outline: none;
+}
+
+QTableWidget::item {
+    padding: 6px 4px;
+    border-bottom: 1px solid #1f2433;
+}
+
+QHeaderView {
+    background: transparent;
+    border: none;
+}
+
+QHeaderView::section {
+    background-color: #1a1e29;
+    color: #8b93a7;
+    border: none;
+    border-bottom: 1px solid #242938;
+    padding: 6px 4px;
+    font-size: 8.5pt;
+    font-weight: 600;
+}
+
+QTableCornerButton::section {
+    background: transparent;
+    border: none;
+}

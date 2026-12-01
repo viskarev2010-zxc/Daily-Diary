@@ -1,0 +1,19 @@
+# Виртуальное окружение и кэш Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Базы данных дневника (личные данные)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+active_session.json
+tracker_status.json
+tracker.stop
+tracker.log
+
+# Редакторы и IDE
+.vscode/
+.idea/
