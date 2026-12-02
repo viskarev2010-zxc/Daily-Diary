@@ -8,41 +8,49 @@ import sys
 from pathlib import Path
 
 
+def _normalize(path: str | Path) -> str:
+    """Абсолютный путь с обратными слешами Windows (как ждёт explorer.exe)."""
+    try:
+        resolved = Path(path).expanduser().resolve()
+    except OSError:
+        resolved = Path(os.path.abspath(str(path)))
+    return os.path.normpath(str(resolved))
+
+
 def open_folder(path: str | Path) -> bool:
-    """Открыть папку (или файл) системным приложением."""
-    target = Path(path)
-    if not target.exists():
+    """Открыть папку системным приложением."""
+    target = _normalize(path)
+    if not os.path.isdir(target):
         return False
     try:
         if sys.platform == "win32":
-            os.startfile(str(target))  # type: ignore[attr-defined]
+            os.startfile(target)  # type: ignore[attr-defined]
         elif sys.platform == "darwin":
-            subprocess.Popen(["open", str(target)])
+            subprocess.Popen(["open", target])
         else:
-            subprocess.Popen(["xdg-open", str(target)])
+            subprocess.Popen(["xdg-open", target])
         return True
     except OSError:
         return False
 
 
 def reveal_in_explorer(path: str | Path) -> bool:
-    """Открыть Проводник с выделением файла (explorer /select,"path")."""
-    target = Path(path).expanduser()
-    try:
-        target = target.resolve()
-    except OSError:
-        pass
+    """Открыть Проводник с выделением файла: explorer /select,"путь"."""
+    target = _normalize(path)
 
     if sys.platform != "win32":
-        return open_folder(target if target.is_dir() else target.parent)
+        parent = target if os.path.isdir(target) else os.path.dirname(target)
+        return open_folder(parent)
 
     try:
-        if target.exists():
-            subprocess.Popen(["explorer", f"/select,{target}"])
+        if os.path.exists(target):
+            # Строкой без shell=True: CreateProcess сам разбирает кавычки вокруг пути,
+            # а список аргументов ломает `/select,` и открывает «Документы».
+            subprocess.Popen(f'explorer /select,"{target}"')
             return True
-        if target.parent.exists():
-            subprocess.Popen(["explorer", str(target.parent)])
-            return True
+        parent = os.path.dirname(target)
+        if os.path.isdir(parent):
+            return open_folder(parent)
     except OSError:
         return False
     return False

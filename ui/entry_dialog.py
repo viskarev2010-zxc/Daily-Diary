@@ -93,9 +93,14 @@ class AttachmentRow(QFrame):
         if not read_only:
             remove_btn = QPushButton("✕")
             remove_btn.setObjectName("Ghost")
-            remove_btn.setToolTip("Убрать из записи")
+            remove_btn.setToolTip("Удалить вложение (файл на диске останется)")
             remove_btn.setCursor(Qt.PointingHandCursor)
             remove_btn.setFixedSize(28, 28)
+            remove_btn.setStyleSheet(
+                "QPushButton { background: transparent; border: none;"
+                " color: #e5686c; font-size: 11pt; padding: 0; }"
+                "QPushButton:hover { color: #ff8a8e; }"
+            )
             remove_btn.clicked.connect(lambda _=False: on_remove(path))
             layout.addWidget(remove_btn)
 

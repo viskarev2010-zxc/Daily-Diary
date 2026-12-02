@@ -500,7 +500,7 @@ def update_following_series(
         new_start = datetime.combine(row.start_at.date(), start.time())
         row.start_at = new_start
         row.end_at = new_start + duration
-    _apply_attachments(entry, attachments)
+        _apply_attachments(row, attachments)
     session.commit()
     return len(rows)
 
