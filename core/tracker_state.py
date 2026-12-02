@@ -9,12 +9,13 @@ import sys
 import time
 from pathlib import Path
 
-from core.paths import PROJECT_DIR, data_dir
+from core.paths import PROJECT_DIR, data_dir, is_frozen
 
 STATUS_FILENAME = "tracker_status.json"
 STOP_FILENAME = "tracker.stop"
 HEARTBEAT_TIMEOUT = 20.0
 TRACKER_SCRIPT = PROJECT_DIR / "tracker.py"
+TRACKER_EXE = "DailyDiaryTracker.exe"
 
 
 def status_path() -> Path:
@@ -89,20 +90,37 @@ def _launcher() -> str:
 
 
 def start_tracker() -> bool:
-    """Запустить tracker.py отдельным процессом без консоли."""
-    if is_running() or not TRACKER_SCRIPT.exists():
+    """Запустить трекер отдельным процессом без консоли.
+
+    В сборке используется DailyDiaryTracker.exe рядом с DailyDiary.exe,
+    при запуске из исходников — pythonw.exe tracker.py.
+    """
+    if is_running():
         return False
     clear_stop_request()
     clear_status()
 
+    if is_frozen():
+        tracker_exe = Path(sys.executable).parent / TRACKER_EXE
+        if not tracker_exe.exists():
+            return False
+        command = [str(tracker_exe)]
+        workdir = tracker_exe.parent
+    else:
+        if not TRACKER_SCRIPT.exists():
+            return False
+        command = [_launcher(), str(TRACKER_SCRIPT)]
+        workdir = PROJECT_DIR
+
     flags = 0
     if sys.platform == "win32":
-        flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+        flags = 0x00000008 | 0x00000200 | 0x08000000
 
     try:
         subprocess.Popen(
-            [_launcher(), str(TRACKER_SCRIPT)],
-            cwd=str(PROJECT_DIR),
+            command,
+            cwd=str(workdir),
             creationflags=flags,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

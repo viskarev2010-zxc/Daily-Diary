@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
-_THEME_FILE = Path(__file__).resolve().parent / "theme.qss"
+from core.paths import resource_dir
+
+_THEME_FILE = resource_dir() / "ui" / "theme.qss"
 
 _FALLBACK = """
 QWidget { background: #14161d; color: #e6e9f2; }

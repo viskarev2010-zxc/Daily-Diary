@@ -17,3 +17,9 @@ tracker.log
 # Редакторы и IDE
 .vscode/
 .idea/
+
+# Сборка PyInstaller
+build/
+dist/
+*.spec.bak
+
