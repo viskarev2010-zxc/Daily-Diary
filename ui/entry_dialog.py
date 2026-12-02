@@ -383,7 +383,7 @@ class EntryDialog(QDialog):
         self._repeat_panel.setAttribute(Qt.WA_StyledBackground, True)
         self._repeat_panel.setStyleSheet(
             "#RepeatPanel { background: #1b2030; border: 1px solid #2a3040;"
-            " border-radius: 8px; }"
+            " border-radius: 0; }"
         )
         panel = QVBoxLayout(self._repeat_panel)
         panel.setContentsMargins(12, 10, 12, 10)

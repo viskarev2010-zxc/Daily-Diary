@@ -11,7 +11,7 @@ _THEME_FILE = resource_dir() / "ui" / "theme.qss"
 
 _FALLBACK = """
 QWidget { background: #14161d; color: #e6e9f2; }
-QPushButton { background: #232838; border: 1px solid #2e3548; border-radius: 8px; padding: 7px 14px; }
+QPushButton { background: #232838; border: 1px solid #2e3548; border-radius: 0; padding: 7px 14px; }
 """
 
 

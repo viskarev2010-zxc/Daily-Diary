@@ -147,7 +147,7 @@ class EntryBlock(QFrame):
         r, g, b = color.red(), color.green(), color.blue()
         self.setStyleSheet(
             f"#EntryBlock {{ background: rgba({r}, {g}, {b}, 46);"
-            f" border-left: 3px solid {color.name()}; border-radius: 6px; }}"
+            f" border-left: 3px solid {color.name()}; border-radius: 0; }}"
             f"#EntryBlock:hover {{ background: rgba({r}, {g}, {b}, 82); }}"
         )
 
@@ -208,7 +208,7 @@ class GhostBlock(QFrame):
         r, g, b = color.red(), color.green(), color.blue()
         self.setStyleSheet(
             f"#GhostBlock {{ background: rgba({r}, {g}, {b}, 16);"
-            f" border: 1px dashed rgba({r}, {g}, {b}, 110); border-radius: 6px; }}"
+            f" border: 1px dashed rgba({r}, {g}, {b}, 110); border-radius: 0; }}"
         )
 
 
@@ -530,7 +530,7 @@ class CalendarPage(QWidget):
         button.setStyleSheet(
             f"QPushButton#Preset {{ background: rgba({r}, {g}, {b}, 28);"
             f" border: 1px solid rgba({r}, {g}, {b}, 110); color: #e8ecf6;"
-            f" border-radius: 8px; padding: 6px 12px; font-size: 9pt; }}"
+            f" border-radius: 0; padding: 6px 12px; font-size: 9pt; }}"
             f"QPushButton#Preset:hover {{ background: rgba({r}, {g}, {b}, 62); }}"
         )
         button.clicked.connect(lambda _=False, p=preset: self._quick_add(p))

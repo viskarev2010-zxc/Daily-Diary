@@ -654,8 +654,8 @@ class StatsPage(QWidget):
             bar.setTextVisible(False)
             bar.setFixedHeight(6)
             bar.setStyleSheet(
-                "QProgressBar { background: #232838; border: none; border-radius: 3px; }"
-                f"QProgressBar::chunk {{ background: {color}; border-radius: 3px; }}"
+                "QProgressBar { background: #232838; border: none; border-radius: 0; }"
+                f"QProgressBar::chunk {{ background: {color}; border-radius: 0; }}"
             )
 
             block.addLayout(top)
@@ -790,7 +790,7 @@ class StatsPage(QWidget):
             self._tracker_btn.setText("Остановить")
             self._tracker_btn.setStyleSheet(
                 "QPushButton { background: transparent; border: 1px solid #3d2a30;"
-                " color: #e5686c; border-radius: 8px; padding: 6px 14px; }"
+                " color: #e5686c; border-radius: 0; padding: 6px 14px; }"
                 "QPushButton:hover { background: #2a1c22; }"
             )
         else:
@@ -801,7 +801,7 @@ class StatsPage(QWidget):
             self._tracker_btn.setText("Запустить")
             self._tracker_btn.setStyleSheet(
                 "QPushButton { background: #4f7cf0; border: 1px solid #4f7cf0;"
-                " color: #ffffff; font-weight: 600; border-radius: 8px;"
+                " color: #ffffff; font-weight: 600; border-radius: 0;"
                 " padding: 6px 14px; }"
                 "QPushButton:hover { background: #5f8bf5; }"
             )

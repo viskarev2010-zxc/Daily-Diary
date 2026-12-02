@@ -15,7 +15,7 @@ QToolTip {
     color: #e6e9f2;
     border: 1px solid #333c54;
     padding: 4px 8px;
-    border-radius: 6px;
+    border-radius: 0;
 }
 
 /* ---------- подписи ---------- */
@@ -86,13 +86,13 @@ QFrame#LoginHero {
 QFrame#Card, QFrame#ProfileCard, QFrame#EntryCard {
     background: #1a1e29;
     border: 1px solid #242938;
-    border-radius: 12px;
+    border-radius: 0;
 }
 
 QFrame#AttachRow {
     background: #1a1e29;
     border: 1px solid #242938;
-    border-radius: 8px;
+    border-radius: 0;
 }
 
 QFrame#DayColumn {
@@ -111,7 +111,7 @@ QFrame#Separator {
 QPushButton {
     background: #232838;
     border: 1px solid #2e3548;
-    border-radius: 8px;
+    border-radius: 0;
     padding: 7px 14px;
     color: #dfe4f0;
 }
@@ -175,7 +175,7 @@ QPushButton#NavItem {
     background: transparent;
     border: none;
     border-left: 3px solid transparent;
-    border-radius: 8px;
+    border-radius: 0;
     color: #aab2c5;
     font-size: 10pt;
 }
@@ -225,7 +225,7 @@ QPushButton#IconButton {
 QLineEdit, QTextEdit, QPlainTextEdit, QTimeEdit, QDateEdit, QSpinBox, QComboBox {
     background: #1c2130;
     border: 1px solid #2c3347;
-    border-radius: 8px;
+    border-radius: 0;
     padding: 7px 10px;
     color: #e6e9f2;
     selection-background-color: #4f7cf0;
@@ -249,7 +249,7 @@ QComboBox::drop-down {
 QComboBox QAbstractItemView {
     background: #1c2130;
     border: 1px solid #2c3347;
-    border-radius: 8px;
+    border-radius: 0;
     selection-background-color: #2c3652;
     outline: none;
 }
@@ -266,14 +266,14 @@ QDateEdit::up-button, QDateEdit::down-button {
 QListWidget {
     background: #161a23;
     border: 1px solid #242938;
-    border-radius: 10px;
+    border-radius: 0;
     padding: 6px;
     outline: none;
 }
 
 QListWidget::item {
     padding: 10px 12px;
-    border-radius: 8px;
+    border-radius: 0;
     margin: 2px;
     color: #cfd6e6;
 }
@@ -303,7 +303,7 @@ QCalendarWidget QToolButton {
 
 QCalendarWidget QToolButton:hover {
     background: #232c45;
-    border-radius: 6px;
+    border-radius: 0;
 }
 
 QCalendarWidget QAbstractItemView:enabled {
@@ -337,7 +337,7 @@ QScrollBar:vertical {
 
 QScrollBar::handle:vertical {
     background: #333b50;
-    border-radius: 4px;
+    border-radius: 0;
     min-height: 32px;
 }
 
@@ -353,7 +353,7 @@ QScrollBar:horizontal {
 
 QScrollBar::handle:horizontal {
     background: #333b50;
-    border-radius: 4px;
+    border-radius: 0;
     min-width: 32px;
 }
 
@@ -374,13 +374,13 @@ QScrollBar::add-page, QScrollBar::sub-page {
 QMenu {
     background: #1c2130;
     border: 1px solid #2c3347;
-    border-radius: 8px;
+    border-radius: 0;
     padding: 6px;
 }
 
 QMenu::item {
     padding: 6px 18px;
-    border-radius: 6px;
+    border-radius: 0;
 }
 
 QMenu::item:selected {
@@ -444,12 +444,12 @@ QLabel#StatValue {
 QProgressBar {
     background: #232838;
     border: none;
-    border-radius: 3px;
+    border-radius: 0;
 }
 
 QProgressBar::chunk {
     background: #4f7cf0;
-    border-radius: 3px;
+    border-radius: 0;
 }
 
 QTableWidget {
@@ -495,7 +495,7 @@ QCheckBox {
 QCheckBox::indicator {
     width: 16px;
     height: 16px;
-    border-radius: 4px;
+    border-radius: 0;
     border: 1px solid #3a4152;
     background: #141821;
 }
@@ -519,7 +519,7 @@ QCheckBox::indicator:disabled {
 QFrame#NoteCard {
     background: #1a1e29;
     border: 1px solid #242938;
-    border-radius: 12px;
+    border-radius: 0;
 }
 
 QFrame#NoteCard:hover {
@@ -543,7 +543,7 @@ QLabel#NotePreview {
 QLabel#NoteBadge {
     background: #232c45;
     border: 1px solid #33405e;
-    border-radius: 7px;
+    border-radius: 0;
     color: #c6cfe4;
     font-size: 8pt;
     padding: 2px 7px;
