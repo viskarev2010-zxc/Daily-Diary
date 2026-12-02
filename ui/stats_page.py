@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 
 from PySide6.QtCharts import QChart, QChartView, QPieSeries
-from PySide6.QtCore import QMargins, QRectF, Qt, QTimer
+from PySide6.QtCore import QMargins, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLayout,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -83,6 +84,15 @@ class HeatmapWidget(QWidget):
         self.setFixedHeight(7 * (self.CELL + self.GAP))
         self.setMinimumWidth(self.WEEKS * (self.CELL + self.GAP))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def sizeHint(self) -> QSize:
+        return QSize(
+            self.WEEKS * (self.CELL + self.GAP),
+            7 * (self.CELL + self.GAP),
+        )
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
 
     def set_data(
         self,
@@ -207,6 +217,7 @@ class StatsPage(QWidget):
         body = QVBoxLayout(content)
         body.setContentsMargins(0, 0, 6, 0)
         body.setSpacing(14)
+        body.setSizeConstraint(QLayout.SetMinimumSize)
         body.addWidget(self._build_summary())
         body.addLayout(self._build_charts_row())
         body.addWidget(self._build_heatmaps())

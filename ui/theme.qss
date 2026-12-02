@@ -2,7 +2,7 @@
 
 QWidget {
     color: #e6e9f2;
-    font-family: "Segoe UI", "Inter", "Noto Sans", sans-serif;
+    font-family: "Roboto", "Segoe UI", "Inter", "Noto Sans", sans-serif;
     font-size: 10pt;
 }
 

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QLineEdit,
     QMessageBox,
     QPushButton,
@@ -291,6 +292,7 @@ class NotesPage(QWidget):
         self._grid.setHorizontalSpacing(14)
         self._grid.setVerticalSpacing(14)
         self._grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self._grid.setSizeConstraint(QLayout.SetMinimumSize)
         self._scroll.setWidget(self._content)
         root.addWidget(self._scroll, 1)
 

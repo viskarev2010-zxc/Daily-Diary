@@ -6,7 +6,10 @@ from pathlib import Path
 ROOT = Path(SPECPATH)
 ICON = str(ROOT / "app.ico") if (ROOT / "app.ico").exists() else None
 
-DATAS = [(str(ROOT / "ui" / "theme.qss"), "ui")]
+DATAS = [
+    (str(ROOT / "ui" / "theme.qss"), "ui"),
+    (str(ROOT / "ui" / "fonts"), "ui/fonts"),
+]
 EXCLUDES = ["tkinter", "pytest", "setuptools._distutils"]
 
 
