@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Iterable, Sequence
@@ -12,7 +13,16 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, selectinload
 
 from core.security import hash_password, make_salt, verify_password
-from database.models import ActivityLog, Attachment, Entry, Profile, QuickPreset
+from database.models import (
+    ActivityLog,
+    Attachment,
+    Entry,
+    FocusSession,
+    Note,
+    NoteAttachment,
+    Profile,
+    QuickPreset,
+)
 
 DEFAULT_PRESETS: tuple[tuple[str, str], ...] = (
     ("Учеба", "#3b82f6"),
@@ -82,6 +92,36 @@ class CalendarStats:
     total_seconds: int
     titles: list[TitleUsage]
     entries: list[DoneEntry]
+
+
+@dataclass(frozen=True)
+class FocusSessionData:
+    id: int
+    title: str
+    start: datetime
+    end: datetime
+    work_seconds: int
+    break_seconds: int
+    apps: list[tuple[str, int]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class FocusStats:
+    total_seconds: int
+    work_seconds: int
+    break_seconds: int
+    titles: list[TitleUsage]
+    sessions: list[FocusSessionData]
+    apps: list[TitleUsage]
+
+
+@dataclass(frozen=True)
+class NoteData:
+    id: int
+    title: str
+    content: str
+    updated_at: datetime
+    attachments: list[tuple[str, bool]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- профили
@@ -648,3 +688,261 @@ def clear_activity(session: Session, profile_id: int) -> None:
     """Удалить всю статистику активности профиля."""
     session.execute(delete(ActivityLog).where(ActivityLog.profile_id == profile_id))
     session.commit()
+
+
+# ------------------------------------------- тепловая карта по пресетам
+
+def _norm_title(value: str) -> str:
+    return " ".join((value or "").split()).casefold()
+
+
+def _split_by_day(start: datetime, end: datetime) -> list[tuple[date, int]]:
+    """Разбить интервал по календарным дням (секунды на каждый день)."""
+    chunks: list[tuple[date, int]] = []
+    left = start
+    while left < end:
+        day_end = datetime.combine(left.date() + timedelta(days=1), time.min)
+        chunk_end = min(end, day_end)
+        seconds = int((chunk_end - left).total_seconds())
+        if seconds > 0:
+            chunks.append((left.date(), seconds))
+        left = chunk_end
+    return chunks
+
+
+def preset_heatmaps(
+    session: Session, profile_id: int, start_date: date, end_date: date
+) -> list[tuple[PresetData, dict[date, int]]]:
+    """Для каждого пресета — секунды по дням за [start_date, end_date]."""
+    presets = list_presets(session, profile_id)
+    if not presets:
+        return []
+
+    start_dt = datetime.combine(start_date, time.min)
+    end_dt = datetime.combine(end_date + timedelta(days=1), time.min)
+    stmt = select(Entry).where(
+        Entry.profile_id == profile_id,
+        Entry.entry_type == "done",
+        Entry.start_at < end_dt,
+        Entry.end_at > start_dt,
+    )
+    by_key = {_norm_title(p.title): p.id for p in presets}
+    buckets: dict[int, dict[date, int]] = {p.id: {} for p in presets}
+
+    for entry in session.scalars(stmt).all():
+        preset_id = by_key.get(_norm_title(entry.title))
+        if preset_id is None:
+            continue
+        left = max(entry.start_at, start_dt)
+        right = min(entry.end_at, end_dt)
+        for day, seconds in _split_by_day(left, right):
+            bucket = buckets[preset_id]
+            bucket[day] = bucket.get(day, 0) + seconds
+
+    return [(preset, buckets[preset.id]) for preset in presets]
+
+
+# --------------------------------------------------------- фокусировка
+
+def _apps_from_json(raw: str | None) -> list[tuple[str, int]]:
+    try:
+        data = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    result: list[tuple[str, int]] = []
+    if isinstance(data, list):
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("app") or item.get("name") or "").strip()
+            try:
+                seconds = int(item.get("seconds") or 0)
+            except (TypeError, ValueError):
+                continue
+            if name and seconds > 0:
+                result.append((name, seconds))
+    return result
+
+
+def _focus_to_data(session_row: FocusSession) -> FocusSessionData:
+    return FocusSessionData(
+        id=session_row.id,
+        title=session_row.title or "",
+        start=session_row.started_at,
+        end=session_row.ended_at,
+        work_seconds=int(session_row.work_duration_sec or 0),
+        break_seconds=int(session_row.break_duration_sec or 0),
+        apps=_apps_from_json(session_row.tracked_apps_json),
+    )
+
+
+def create_focus_session(
+    session: Session,
+    profile_id: int,
+    *,
+    title: str,
+    started_at: datetime,
+    ended_at: datetime,
+    work_seconds: int,
+    break_seconds: int,
+    apps: Sequence[tuple[str, int]] = (),
+) -> int:
+    payload = json.dumps(
+        [{"app": name, "seconds": int(seconds)} for name, seconds in apps],
+        ensure_ascii=False,
+    )
+    row = FocusSession(
+        profile_id=profile_id,
+        title=title.strip(),
+        started_at=started_at,
+        ended_at=ended_at,
+        work_duration_sec=max(0, int(work_seconds)),
+        break_duration_sec=max(0, int(break_seconds)),
+        tracked_apps_json=payload,
+    )
+    session.add(row)
+    session.commit()
+    return row.id
+
+
+def list_focus_sessions(
+    session: Session, profile_id: int, start: datetime, end: datetime
+) -> list[FocusSessionData]:
+    stmt = (
+        select(FocusSession)
+        .where(
+            FocusSession.profile_id == profile_id,
+            FocusSession.started_at < end,
+            FocusSession.ended_at > start,
+        )
+        .order_by(FocusSession.started_at, FocusSession.id)
+    )
+    return [_focus_to_data(row) for row in session.scalars(stmt).all()]
+
+
+def focus_stats(
+    session: Session, profile_id: int, start: datetime, end: datetime
+) -> FocusStats:
+    sessions = list_focus_sessions(session, profile_id, start, end)
+    groups: dict[str, list] = {}
+    apps: dict[str, int] = {}
+    work_total = 0
+    break_total = 0
+
+    for item in sessions:
+        work_total += item.work_seconds
+        break_total += item.break_seconds
+        title = " ".join(item.title.split()) or "Без названия"
+        key = title.casefold()
+        if key not in groups:
+            groups[key] = [title, 0]
+        groups[key][1] += item.work_seconds
+        for name, seconds in item.apps:
+            apps[name] = apps.get(name, 0) + seconds
+
+    titles = sorted(
+        (TitleUsage(name, seconds) for name, seconds in groups.values()),
+        key=lambda usage: usage.seconds,
+        reverse=True,
+    )
+    app_usage = sorted(
+        (TitleUsage(name, seconds) for name, seconds in apps.items()),
+        key=lambda usage: usage.seconds,
+        reverse=True,
+    )
+    return FocusStats(
+        total_seconds=work_total,
+        work_seconds=work_total,
+        break_seconds=break_total,
+        titles=titles,
+        sessions=sessions,
+        apps=app_usage,
+    )
+
+
+# --------------------------------------------------------------- заметки
+
+def _note_to_data(note: Note) -> NoteData:
+    return NoteData(
+        id=note.id,
+        title=note.title or "",
+        content=note.content or "",
+        updated_at=note.updated_at,
+        attachments=[(a.path, bool(a.is_dir)) for a in note.attachments],
+    )
+
+
+def list_notes(session: Session, profile_id: int, query: str = "") -> list[NoteData]:
+    stmt = (
+        select(Note)
+        .where(Note.profile_id == profile_id)
+        .options(selectinload(Note.attachments))
+        .order_by(Note.updated_at.desc(), Note.id.desc())
+    )
+    notes = [_note_to_data(note) for note in session.scalars(stmt).all()]
+    text = query.strip().casefold()
+    if not text:
+        return notes
+    return [
+        note
+        for note in notes
+        if text in note.title.casefold() or text in note.content.casefold()
+    ]
+
+
+def get_note(session: Session, note_id: int) -> NoteData | None:
+    note = session.get(Note, note_id, options=[selectinload(Note.attachments)])
+    return _note_to_data(note) if note else None
+
+
+def _apply_note_attachments(
+    note: Note, attachments: Sequence[tuple[str, bool]]
+) -> None:
+    unique: list[tuple[str, bool]] = []
+    for path, is_dir in attachments:
+        path = str(path).strip()
+        if path and all(path != existing for existing, _ in unique):
+            unique.append((path, bool(is_dir)))
+    note.attachments = [
+        NoteAttachment(path=path, is_dir=is_dir) for path, is_dir in unique
+    ]
+
+
+def create_note(
+    session: Session,
+    profile_id: int,
+    *,
+    title: str,
+    content: str,
+    attachments: Sequence[tuple[str, bool]] = (),
+) -> int:
+    note = Note(profile_id=profile_id, title=title.strip(), content=content)
+    _apply_note_attachments(note, attachments)
+    session.add(note)
+    session.commit()
+    return note.id
+
+
+def update_note(
+    session: Session,
+    note_id: int,
+    *,
+    title: str,
+    content: str,
+    attachments: Sequence[tuple[str, bool]] = (),
+) -> None:
+    note = session.get(Note, note_id, options=[selectinload(Note.attachments)])
+    if note is None:
+        return
+    note.title = title.strip()
+    note.content = content
+    note.updated_at = datetime.now()
+    _apply_note_attachments(note, attachments)
+    session.commit()
+
+
+def delete_note(session: Session, note_id: int) -> None:
+    note = session.get(Note, note_id)
+    if note is not None:
+        session.delete(note)
+        session.commit()

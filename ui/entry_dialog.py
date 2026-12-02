@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QTime, Qt
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.system_utils import reveal_in_explorer
+from core.system_utils import open_folder, reveal_in_explorer
 from core.time_utils import next_full_hour
 from database import crud
 from ui.palette import COLOR_PALETTE
@@ -41,12 +41,78 @@ def _field_label(text: str) -> QLabel:
     return label
 
 
+def _open_attachment(path: str, is_dir: bool) -> None:
+    if is_dir or Path(path).is_dir():
+        open_folder(path)
+    else:
+        reveal_in_explorer(path)
+
+
+class AttachmentRow(QFrame):
+    """Строка вложения: клик открывает папку или выделяет файл."""
+
+    def __init__(
+        self,
+        path: str,
+        is_dir: bool,
+        on_remove,
+        read_only: bool,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.path = path
+        self.is_dir = is_dir
+        self.setObjectName("AttachRow")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(path)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 4, 6, 4)
+        layout.setSpacing(8)
+
+        icon = QLabel("📁" if is_dir else "📄")
+        icon.setStyleSheet("background: transparent;")
+        name = QLabel(("[Папка] " if is_dir else "") + Path(path).name)
+        name.setToolTip(path)
+        name.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        name.setStyleSheet("background: transparent;")
+        for label in (icon, name):
+            label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+        open_btn = QPushButton("Открыть")
+        open_btn.setObjectName("Ghost")
+        open_btn.setToolTip("Открыть папку" if is_dir else "Показать файл в Проводнике")
+        open_btn.setCursor(Qt.PointingHandCursor)
+        open_btn.clicked.connect(lambda _=False: _open_attachment(path, is_dir))
+
+        layout.addWidget(icon)
+        layout.addWidget(name, 1)
+        layout.addWidget(open_btn)
+
+        if not read_only:
+            remove_btn = QPushButton("✕")
+            remove_btn.setObjectName("Ghost")
+            remove_btn.setToolTip("Убрать из записи")
+            remove_btn.setCursor(Qt.PointingHandCursor)
+            remove_btn.setFixedSize(28, 28)
+            remove_btn.clicked.connect(lambda _=False: on_remove(path))
+            layout.addWidget(remove_btn)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            _open_attachment(self.path, self.is_dir)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
 class AttachmentsEditor(QWidget):
-    """Список путей к файлам с кнопкой «открыть папку» у каждого."""
+    """Список вложений: файлы и папки (иконка, открытие, удаление)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._paths: list[str] = []
+        self._items: list[tuple[str, bool]] = []
         self._read_only = False
 
         root = QVBoxLayout(self)
@@ -55,20 +121,29 @@ class AttachmentsEditor(QWidget):
 
         head = QHBoxLayout()
         head.setSpacing(8)
-        self._counter = QLabel("Файлы не прикреплены")
+        self._counter = QLabel("Вложений нет")
         self._counter.setObjectName("Hint")
-        self._add_btn = QPushButton("+ Добавить файл")
-        self._add_btn.setObjectName("Ghost")
-        self._add_btn.clicked.connect(self._pick_files)
+
+        self._add_file_btn = QPushButton("+ Файл")
+        self._add_file_btn.setObjectName("Ghost")
+        self._add_file_btn.setCursor(Qt.PointingHandCursor)
+        self._add_file_btn.clicked.connect(self._pick_files)
+
+        self._add_dir_btn = QPushButton("+ Папка")
+        self._add_dir_btn.setObjectName("Ghost")
+        self._add_dir_btn.setCursor(Qt.PointingHandCursor)
+        self._add_dir_btn.clicked.connect(self._pick_folder)
+
         head.addWidget(self._counter)
         head.addStretch(1)
-        head.addWidget(self._add_btn)
+        head.addWidget(self._add_file_btn)
+        head.addWidget(self._add_dir_btn)
         root.addLayout(head)
 
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.NoFrame)
-        self._scroll.setMaximumHeight(150)
+        self._scroll.setMaximumHeight(170)
         self._scroll.setVisible(False)
 
         container = QWidget()
@@ -80,33 +155,51 @@ class AttachmentsEditor(QWidget):
         root.addWidget(self._scroll)
 
     # ---------------------------------------------------------------- API
-    def paths(self) -> list[str]:
-        return list(self._paths)
+    def entries(self) -> list[tuple[str, bool]]:
+        return list(self._items)
 
-    def set_paths(self, paths: list[str]) -> None:
-        self._paths = [str(p) for p in paths if str(p).strip()]
+    def set_entries(self, items) -> None:
+        cleaned: list[tuple[str, bool]] = []
+        for item in items:
+            if isinstance(item, tuple):
+                path, is_dir = item
+            else:
+                path, is_dir = item, Path(str(item)).is_dir()
+            path = str(path).strip()
+            if path and all(path != existing for existing, _ in cleaned):
+                cleaned.append((path, bool(is_dir)))
+        self._items = cleaned
         self._rebuild()
+
+    def set_paths(self, paths) -> None:
+        self.set_entries([(str(path), Path(str(path)).is_dir()) for path in paths])
 
     def set_read_only(self, read_only: bool) -> None:
         self._read_only = read_only
-        self._add_btn.setVisible(not read_only)
+        self._add_file_btn.setVisible(not read_only)
+        self._add_dir_btn.setVisible(not read_only)
         self._rebuild()
 
     # ------------------------------------------------------------ helpers
+    def _add(self, path: str, is_dir: bool) -> None:
+        path = str(path).strip()
+        if path and all(path != existing for existing, _ in self._items):
+            self._items.append((path, is_dir))
+            self._rebuild()
+
     def _pick_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(self, "Прикрепить файлы")
-        if not files:
-            return
         for path in files:
-            normalized = str(Path(path))
-            if normalized not in self._paths:
-                self._paths.append(normalized)
-        self._rebuild()
+            self._add(str(Path(path)), False)
+
+    def _pick_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Прикрепить папку")
+        if folder:
+            self._add(str(Path(folder)), True)
 
     def _remove(self, path: str) -> None:
-        if path in self._paths:
-            self._paths.remove(path)
-            self._rebuild()
+        self._items = [item for item in self._items if item[0] != path]
+        self._rebuild()
 
     def _rebuild(self) -> None:
         while self._rows.count() > 1:
@@ -116,50 +209,13 @@ class AttachmentsEditor(QWidget):
                 widget.setParent(None)
                 widget.deleteLater()
 
-        for path in self._paths:
-            self._rows.insertWidget(self._rows.count() - 1, self._make_row(path))
+        for path, is_dir in self._items:
+            row = AttachmentRow(path, is_dir, self._remove, self._read_only)
+            self._rows.insertWidget(self._rows.count() - 1, row)
 
-        count = len(self._paths)
-        self._counter.setText(
-            "Файлы не прикреплены" if count == 0 else f"Прикреплено файлов: {count}"
-        )
+        count = len(self._items)
+        self._counter.setText("Вложений нет" if count == 0 else f"Вложений: {count}")
         self._scroll.setVisible(count > 0)
-
-    def _make_row(self, path: str) -> QWidget:
-        row = QFrame()
-        row.setObjectName("AttachRow")
-        row.setAttribute(Qt.WA_StyledBackground, True)
-
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(10, 4, 6, 4)
-        layout.setSpacing(8)
-
-        icon = QLabel("📄")
-        icon.setStyleSheet("background: transparent;")
-        name = QLabel(Path(path).name)
-        name.setToolTip(path)
-        name.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        name.setStyleSheet("background: transparent;")
-
-        open_btn = QPushButton("Папка")
-        open_btn.setObjectName("Ghost")
-        open_btn.setToolTip("Открыть папку с файлом")
-        open_btn.setCursor(Qt.PointingHandCursor)
-        open_btn.clicked.connect(lambda _=False, p=path: reveal_in_explorer(p))
-
-        remove_btn = QPushButton("✕")
-        remove_btn.setObjectName("Ghost")
-        remove_btn.setToolTip("Убрать из записи")
-        remove_btn.setCursor(Qt.PointingHandCursor)
-        remove_btn.setFixedSize(28, 28)
-        remove_btn.setVisible(not self._read_only)
-        remove_btn.clicked.connect(lambda _=False, p=path: self._remove(p))
-
-        layout.addWidget(icon)
-        layout.addWidget(name, 1)
-        layout.addWidget(open_btn)
-        layout.addWidget(remove_btn)
-        return row
 
 
 class EntryDialog(QDialog):
@@ -189,7 +245,7 @@ class EntryDialog(QDialog):
         self._read_only = False
         self._default_title = default_title
 
-        self.setMinimumWidth(600)
+        self.setMinimumWidth(620)
         self.setModal(True)
 
         self._build_ui()
@@ -212,37 +268,42 @@ class EntryDialog(QDialog):
         root.addWidget(self._heading)
 
         self.title_edit = QLineEdit()
-        self.title_edit.setPlaceholderText("Заголовок, например: Встреча с командой")
+        self.title_edit.setPlaceholderText("Заголовок, например: Сон, Встреча с командой")
         root.addWidget(_field_label("Заголовок"))
         root.addWidget(self.title_edit)
 
-        row = QHBoxLayout()
-        row.setSpacing(12)
+        self.start_date_edit = QDateEdit()
+        self.start_date_edit.setCalendarPopup(True)
+        self.start_date_edit.setDisplayFormat("dd.MM.yyyy")
+        self.start_date_edit.setDate(QDate.currentDate())
 
-        self.date_edit = QDateEdit()
-        self.date_edit.setCalendarPopup(True)
-        self.date_edit.setDisplayFormat("dd.MM.yyyy")
-        self.date_edit.setDate(QDate.currentDate())
+        self.start_time_edit = QTimeEdit()
+        self.start_time_edit.setDisplayFormat("HH:mm")
+        self.start_time_edit.setTime(QTime(9, 0))
 
-        self.start_edit = QTimeEdit()
-        self.start_edit.setDisplayFormat("HH:mm")
-        self.start_edit.setTime(QTime(9, 0))
+        self.end_date_edit = QDateEdit()
+        self.end_date_edit.setCalendarPopup(True)
+        self.end_date_edit.setDisplayFormat("dd.MM.yyyy")
+        self.end_date_edit.setDate(QDate.currentDate())
 
-        self.end_edit = QTimeEdit()
-        self.end_edit.setDisplayFormat("HH:mm")
-        self.end_edit.setTime(QTime(10, 0))
+        self.end_time_edit = QTimeEdit()
+        self.end_time_edit.setDisplayFormat("HH:mm")
+        self.end_time_edit.setTime(QTime(10, 0))
 
-        for widget, text in (
-            (self.date_edit, "Дата"),
-            (self.start_edit, "Начало"),
-            (self.end_edit, "Окончание"),
-        ):
-            column = QVBoxLayout()
-            column.setSpacing(4)
-            column.addWidget(_field_label(text))
-            column.addWidget(widget)
-            row.addLayout(column, 1)
-        root.addLayout(row)
+        start_row = QHBoxLayout()
+        start_row.setSpacing(10)
+        start_row.addWidget(_field_label("Начало"))
+        start_row.addWidget(self.start_date_edit, 2)
+        start_row.addWidget(self.start_time_edit, 1)
+        start_row.addSpacing(14)
+        start_row.addWidget(_field_label("Окончание"))
+        start_row.addWidget(self.end_date_edit, 2)
+        start_row.addWidget(self.end_time_edit, 1)
+        root.addLayout(start_row)
+
+        hint = QLabel("Можно указать несколько дней: например, 22:00 → 08:00 следующего дня.")
+        hint.setObjectName("Hint")
+        root.addWidget(hint)
 
         self._floor_hint = QLabel(PLAN_FLOOR_HINT)
         self._floor_hint.setObjectName("Hint")
@@ -264,12 +325,12 @@ class EntryDialog(QDialog):
 
         self.comment_edit = QTextEdit()
         self.comment_edit.setPlaceholderText("Комментарий, детали, ощущения…")
-        self.comment_edit.setFixedHeight(96)
+        self.comment_edit.setFixedHeight(90)
         root.addWidget(_field_label("Комментарий"))
         root.addWidget(self.comment_edit)
 
         self.attachments = AttachmentsEditor()
-        root.addWidget(_field_label("Вложенные файлы (пути на диске)"))
+        root.addWidget(_field_label("Вложения (файлы и папки)"))
         root.addWidget(self.attachments)
 
         self.error_label = QLabel("")
@@ -376,6 +437,12 @@ class EntryDialog(QDialog):
     def _set_color(self, color: str) -> None:
         self._color = color
 
+    def _set_interval(self, start: datetime, end: datetime) -> None:
+        self.start_date_edit.setDate(QDate(start.year, start.month, start.day))
+        self.start_time_edit.setTime(QTime(start.hour, start.minute))
+        self.end_date_edit.setDate(QDate(end.year, end.month, end.day))
+        self.end_time_edit.setTime(QTime(end.hour, end.minute))
+
     def _apply_defaults(self, default_date: date | None, default_hour: int | None) -> None:
         floor = next_full_hour()
         if self.entry_type == "plan":
@@ -387,12 +454,9 @@ class EntryDialog(QDialog):
             day = default_date or date.today()
             hour = default_hour if default_hour is not None else datetime.now().hour
 
-        self.date_edit.setDate(QDate(day.year, day.month, day.day))
-        self.start_edit.setTime(QTime(hour % 24, 0))
-        self.end_edit.setTime(QTime((hour + 1) % 24, 0) if hour < 23 else QTime(23, 59))
-        self.repeat_end_edit.setDate(
-            QDate(day.year, day.month, day.day).addDays(30)
-        )
+        start = datetime(day.year, day.month, day.day, hour % 24, 0)
+        self._set_interval(start, start + timedelta(hours=1))
+        self.repeat_end_edit.setDate(QDate(day.year, day.month, day.day).addDays(30))
 
         if self._default_title:
             self.title_edit.setText(self._default_title)
@@ -404,7 +468,7 @@ class EntryDialog(QDialog):
 
         self._update_mode_ui()
         if self._default_title:
-            self.start_edit.setFocus()
+            self.start_time_edit.setFocus()
         else:
             self.title_edit.setFocus()
 
@@ -422,7 +486,7 @@ class EntryDialog(QDialog):
     def _on_repeat_toggled(self, checked: bool) -> None:
         self._repeat_panel.setVisible(checked)
         if checked:
-            base = self.date_edit.date().addDays(30)
+            base = self.start_date_edit.date().addDays(30)
             if self.repeat_end_edit.date() < base:
                 self.repeat_end_edit.setDate(base)
 
@@ -440,9 +504,7 @@ class EntryDialog(QDialog):
 
         self.title_edit.setText(data.title)
         self.comment_edit.setPlainText(data.comment)
-        self.date_edit.setDate(QDate(data.start.year, data.start.month, data.start.day))
-        self.start_edit.setTime(QTime(data.start.hour, data.start.minute))
-        self.end_edit.setTime(QTime(data.end.hour, data.end.minute))
+        self._set_interval(data.start, data.end)
         self.attachments.set_paths(data.attachments)
 
         self._color = data.color if data.color else COLOR_PALETTE[0][0]
@@ -460,9 +522,10 @@ class EntryDialog(QDialog):
         for widget in (
             self.title_edit,
             self.comment_edit,
-            self.date_edit,
-            self.start_edit,
-            self.end_edit,
+            self.start_date_edit,
+            self.start_time_edit,
+            self.end_date_edit,
+            self.end_time_edit,
         ):
             widget.setEnabled(False)
         for swatch in self._swatches.values():
@@ -484,20 +547,18 @@ class EntryDialog(QDialog):
             self._error("Укажите заголовок записи.")
             return None
 
-        qdate = self.date_edit.date()
-        start_time = self.start_edit.time()
-        end_time = self.end_edit.time()
+        qs = self.start_date_edit.date()
+        qe = self.end_date_edit.date()
+        ts = self.start_time_edit.time()
+        te = self.end_time_edit.time()
 
-        start = datetime(
-            qdate.year(), qdate.month(), qdate.day(),
-            start_time.hour(), start_time.minute(),
-        )
-        end = datetime(
-            qdate.year(), qdate.month(), qdate.day(),
-            end_time.hour(), end_time.minute(),
-        )
+        start = datetime(qs.year(), qs.month(), qs.day(), ts.hour(), ts.minute())
+        end = datetime(qe.year(), qe.month(), qe.day(), te.hour(), te.minute())
         if end <= start:
-            self._error("Время окончания должно быть позже времени начала.")
+            self._error("Окончание должно быть позже начала.")
+            return None
+        if end - start > timedelta(days=7):
+            self._error("Слишком длинная запись: максимум 7 дней.")
             return None
 
         if self.entry_type == "plan" and (
@@ -522,7 +583,8 @@ class EntryDialog(QDialog):
         if not weekdays:
             self._error("Выберите хотя бы один день недели.")
             return None
-        if end_date < self.date_edit.date().toPython():
+        start_qdate = self.start_date_edit.date()
+        if end_date < date(start_qdate.year(), start_qdate.month(), start_qdate.day()):
             self._error("Дата окончания повтора должна быть не раньше даты начала.")
             return None
         return end_date, weekdays
@@ -551,7 +613,7 @@ class EntryDialog(QDialog):
         start, end = times
         title = self.title_edit.text().strip()
         comment = self.comment_edit.toPlainText().strip()
-        paths = self.attachments.paths()
+        paths = [path for path, _ in self.attachments.entries()]
 
         if self.entry_id is None:
             if self.entry_type == "plan" and self._repeat_check.isChecked():

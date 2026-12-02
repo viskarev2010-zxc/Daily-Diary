@@ -59,6 +59,16 @@ def _week_range_text(start: date) -> str:
     )
 
 
+def _entry_tooltip(entry: EntryData, start: datetime, end: datetime) -> str:
+    """Подсказка записи: для многодневной — полный интервал с датами."""
+    if entry.start.date() != entry.end.date():
+        interval = f"{entry.start:%d.%m.%Y %H:%M} → {entry.end:%d.%m.%Y %H:%M}"
+    else:
+        interval = f"{start:%H:%M}–{end:%H:%M}"
+    parts = [entry.title, interval, entry.comment]
+    return "\n".join(part for part in parts if part)
+
+
 def _assign_lanes(items: list[tuple[EntryData, datetime, datetime]]):
     """Раскладка пересекающихся записей по «дорожкам» внутри дня."""
     clusters: list[tuple[list, datetime]] = []
@@ -129,9 +139,7 @@ class EntryBlock(QFrame):
         self.setObjectName("EntryBlock")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip(
-            f"{entry.title}\n{start:%H:%M}–{end:%H:%M}\n{entry.comment}".strip()
-        )
+        self.setToolTip(_entry_tooltip(entry, start, end))
 
         color = QColor(entry.color or "#5B8DEF")
         if not color.isValid():
@@ -546,7 +554,7 @@ class CalendarPage(QWidget):
             parent=self,
         )
         if dialog.exec() == QDialog.Accepted:
-            selected = dialog.date_edit.date()
+            selected = dialog.start_date_edit.date()
             chosen = date(selected.year(), selected.month(), selected.day())
             if not (
                 self._week_start <= chosen <= self._week_start + timedelta(days=6)

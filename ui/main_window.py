@@ -19,12 +19,14 @@ from PySide6.QtWidgets import (
 from core.paths import data_dir
 from core.system_utils import open_folder
 from ui.calendar_page import CalendarPage
+from ui.focus_page import FocusPage
+from ui.notes_page import NotesPage
 from ui.stats_page import StatsPage
 
 NAV_ITEMS = [
     ("Календарь", True),
-    ("Заметки", False),
-    ("Трекеры", False),
+    ("Заметки", True),
+    ("Фокусировка", True),
     ("Статистика", True),
 ]
 
@@ -56,8 +58,15 @@ class MainWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         self.calendar = CalendarPage(self.db, self.profile)
+        self.notes = NotesPage(self.db, self.profile)
+        self.focus = FocusPage(self.db, self.profile)
         self.stats = StatsPage(self.db, self.profile)
-        self._pages = {"Календарь": self.calendar, "Статистика": self.stats}
+        self._pages = {
+            "Календарь": self.calendar,
+            "Заметки": self.notes,
+            "Фокусировка": self.focus,
+            "Статистика": self.stats,
+        }
 
         root.addWidget(self._build_sidebar())
         root.addWidget(self.stack, 1)
@@ -168,4 +177,6 @@ class MainWindow(QMainWindow):
         self.close()
 
     def closeEvent(self, event) -> None:
+        if hasattr(self, "focus"):
+            self.focus.shutdown()
         super().closeEvent(event)

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, time, timedelta
 
 from PySide6.QtCharts import QChart, QChartView, QPieSeries
-from PySide6.QtCore import QMargins, Qt, QTimer
+from PySide6.QtCore import QMargins, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -39,7 +40,11 @@ PALETTE = [
     "#A57BE0", "#3FB8C4", "#7A8CA8", "#D98C4A",
 ]
 OTHER_COLOR = "#3A4152"
-SOURCE_LABELS = (("tracker", "Трекер"), ("calendar", "Календарь"))
+SOURCE_LABELS = (
+    ("tracker", "Трекер"),
+    ("calendar", "Календарь"),
+    ("focus", "Фокусировка"),
+)
 MODE_LABELS = (("day", "День"), ("week", "Неделя"), ("month", "Месяц"))
 
 
@@ -57,6 +62,109 @@ def _card_title(text: str) -> QLabel:
     label = QLabel(text)
     label.setObjectName("CardTitle")
     return label
+
+
+class HeatmapWidget(QWidget):
+    """GitHub-сетка активности: 26 недель × 7 дней, цвет пресета."""
+
+    CELL = 12
+    GAP = 3
+    WEEKS = 26
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._color = QColor("#4CAF87")
+        self._days: dict[date, int] = {}
+        self._grid_start: date | None = None
+        self._period_start: date | None = None
+        self._period_end: date | None = None
+
+        self.setMouseTracking(True)
+        self.setFixedHeight(7 * (self.CELL + self.GAP))
+        self.setMinimumWidth(self.WEEKS * (self.CELL + self.GAP))
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_data(
+        self,
+        color_hex: str,
+        days: dict[date, int],
+        period_start: date,
+        period_end: date,
+    ) -> None:
+        color = QColor(color_hex or "#4CAF87")
+        self._color = color if color.isValid() else QColor("#4CAF87")
+        self._days = dict(days)
+        self._period_start = period_start
+        self._period_end = period_end
+        end_week = period_end - timedelta(days=period_end.weekday())
+        self._grid_start = end_week - timedelta(weeks=self.WEEKS - 1)
+        self.update()
+
+    def _cell_day(self, x: float, y: float) -> date | None:
+        if self._grid_start is None:
+            return None
+        col = int(x) // (self.CELL + self.GAP)
+        row = int(y) // (self.CELL + self.GAP)
+        if not (0 <= col < self.WEEKS and 0 <= row < 7):
+            return None
+        day = self._grid_start + timedelta(weeks=col, days=row)
+        if day < self._period_start or day > self._period_end:
+            return None
+        return day
+
+    @staticmethod
+    def _alpha(seconds: int) -> int:
+        if seconds <= 0:
+            return 0
+        if seconds <= 3600:
+            return 76
+        if seconds <= 3 * 3600:
+            return 153
+        if seconds <= 5 * 3600:
+            return 217
+        return 255
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setPen(Qt.NoPen)
+        if self._grid_start is None:
+            return
+
+        empty = QColor("#232838")
+        outside = QColor("#1a1e29")
+        step = self.CELL + self.GAP
+        for col in range(self.WEEKS):
+            for row in range(7):
+                day = self._grid_start + timedelta(weeks=col, days=row)
+                rect = QRectF(col * step, row * step, self.CELL, self.CELL)
+                if day < self._period_start or day > self._period_end:
+                    painter.setBrush(outside)
+                else:
+                    alpha = self._alpha(self._days.get(day, 0))
+                    if alpha == 0:
+                        painter.setBrush(empty)
+                    else:
+                        color = QColor(self._color)
+                        color.setAlpha(alpha)
+                        painter.setBrush(color)
+                painter.drawRoundedRect(rect, 2.5, 2.5)
+
+    def mouseMoveEvent(self, event) -> None:
+        day = self._cell_day(event.position().x(), event.position().y())
+        if day is None:
+            QToolTip.hideText()
+        else:
+            seconds = self._days.get(day, 0)
+            text = f"{day:%d.%m.%Y} — " + (
+                format_duration(seconds) if seconds > 0 else "нет записей"
+            )
+            QToolTip.showText(event.globalPosition().toPoint(), text, self)
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        QToolTip.hideText()
+        super().leaveEvent(event)
 
 
 class StatsPage(QWidget):
@@ -101,11 +209,32 @@ class StatsPage(QWidget):
         body.setSpacing(14)
         body.addWidget(self._build_summary())
         body.addLayout(self._build_charts_row())
+        body.addWidget(self._build_heatmaps())
         body.addWidget(self._build_details())
         body.addStretch(1)
 
         scroll.setWidget(content)
         root.addWidget(scroll, 1)
+
+    def _build_heatmaps(self) -> QWidget:
+        card, layout = _card()
+        layout.addWidget(_card_title("Активность по пресетам (за 6 месяцев)"))
+
+        hint = QLabel(
+            "Суммарное время выполненных записей по дням. Наведите курсор на клетку,"
+            " чтобы увидеть точное время."
+        )
+        hint.setObjectName("Hint")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        self._heatmaps_box = QVBoxLayout()
+        self._heatmaps_box.setSpacing(14)
+        layout.addLayout(self._heatmaps_box)
+
+        self._heatmaps_card = card
+        card.setVisible(False)
+        return card
 
     def _build_source_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -291,6 +420,12 @@ class StatsPage(QWidget):
             self._apps_title.setText("Топ записей")
             self._details_title.setText("Выполненные записи")
             self._details_hint.setText("Хронологический список за период")
+        elif source == "focus":
+            self._summary_caption.setText("Время фокусировки за период")
+            self._chart_title.setText("Распределение по задачам")
+            self._apps_title.setText("Приложения во время сессий")
+            self._details_title.setText("Сессии фокусировки")
+            self._details_hint.setText("Хронологический список за период")
         else:
             self._summary_caption.setText("Активное время за период")
             self._chart_title.setText("Распределение по приложениям")
@@ -298,6 +433,7 @@ class StatsPage(QWidget):
             self._details_title.setText("Детализация по окнам и вкладкам")
             self._details_hint.setText("Топ-20 по времени за период")
 
+        self._heatmaps_card.setVisible(source == "calendar")
         self._refresh()
 
     def _set_mode(self, mode: str) -> None:
@@ -329,6 +465,8 @@ class StatsPage(QWidget):
 
         if self._source == "calendar":
             self._refresh_calendar(start, end)
+        elif self._source == "focus":
+            self._refresh_focus(start, end)
         else:
             self._refresh_tracker(start, end)
 
@@ -348,8 +486,6 @@ class StatsPage(QWidget):
         self._fill_tracker_table(windows, total)
 
     def _refresh_calendar(self, start: date, end: date) -> None:
-        from datetime import datetime, time, timedelta
-
         start_dt = datetime.combine(start, time.min)
         end_dt = datetime.combine(end + timedelta(days=1), time.min)
         with self.db.session() as session:
@@ -360,6 +496,70 @@ class StatsPage(QWidget):
         self._fill_chart(items, stats.total_seconds)
         self._fill_top(items, "Нет выполненных записей за период.")
         self._fill_calendar_table(stats.entries, stats.total_seconds)
+        self._fill_heatmaps()
+
+    def _refresh_focus(self, start: date, end: date) -> None:
+        start_dt = datetime.combine(start, time.min)
+        end_dt = datetime.combine(end + timedelta(days=1), time.min)
+        with self.db.session() as session:
+            stats = crud.focus_stats(session, self.profile.id, start_dt, end_dt)
+
+        self._total_label.setText(format_duration(stats.work_seconds))
+        self._total_sub.setText(
+            self._total_sub.text()
+            + f"   ·   перерывы {format_duration(stats.break_seconds)}"
+        )
+        items = [(item.title, item.seconds) for item in stats.titles]
+        self._fill_chart(items, stats.total_seconds)
+        app_items = [(item.title, item.seconds) for item in stats.apps]
+        self._fill_top(
+            app_items,
+            "Приложения за сессии не зафиксированы — трекер не работал.",
+        )
+        self._fill_focus_table(stats.sessions)
+
+    # ------------------------------------------------------------ теплокарта
+    def _fill_heatmaps(self) -> None:
+        self._clear_layout(self._heatmaps_box)
+
+        end = date.today()
+        start = end - timedelta(weeks=HeatmapWidget.WEEKS)
+        with self.db.session() as session:
+            rows = crud.preset_heatmaps(session, self.profile.id, start, end)
+
+        if not rows:
+            hint = QLabel("Пресетов пока нет — добавьте их в календаре кнопкой ⚙.")
+            hint.setObjectName("Hint")
+            self._heatmaps_box.addWidget(hint)
+            return
+
+        for preset, days in rows:
+            block = QVBoxLayout()
+            block.setSpacing(4)
+
+            head = QHBoxLayout()
+            head.setSpacing(8)
+            dot = QLabel("●")
+            dot.setStyleSheet(
+                f"color: {preset.color_hex}; font-size: 11pt; background: transparent;"
+            )
+            name = QLabel(preset.title)
+            name.setStyleSheet(
+                "background: transparent; font-weight: 600; color: #e8ecf6;"
+            )
+            total = QLabel(format_duration(sum(days.values())))
+            total.setObjectName("Hint")
+            head.addWidget(dot)
+            head.addWidget(name)
+            head.addStretch(1)
+            head.addWidget(total)
+
+            heatmap = HeatmapWidget()
+            heatmap.set_data(preset.color_hex, days, start, end)
+
+            block.addLayout(head)
+            block.addWidget(heatmap)
+            self._heatmaps_box.addLayout(block)
 
     # ------------------------------------------------------------ виджеты
     def _fill_chart(self, items: list[tuple[str, int]], total: int) -> None:
@@ -472,6 +672,16 @@ class StatsPage(QWidget):
                 QHeaderView.Stretch,
                 QHeaderView.ResizeToContents,
             ]
+        elif source == "focus":
+            headers = ["Дата", "Время", "Задача", "Работа", "Перерыв", "Приложения"]
+            modes = [
+                QHeaderView.ResizeToContents,
+                QHeaderView.ResizeToContents,
+                QHeaderView.Stretch,
+                QHeaderView.ResizeToContents,
+                QHeaderView.ResizeToContents,
+                QHeaderView.ResizeToContents,
+            ]
         else:
             headers = ["Окно / вкладка", "Приложение", "Время", "Доля"]
             modes = [
@@ -522,6 +732,28 @@ class StatsPage(QWidget):
                 self._table.setItem(row, column, cell)
             self._table.setRowHeight(row, 30)
         self._resize_table(len(entries))
+
+    def _fill_focus_table(self, sessions) -> None:
+        self._configure_table("focus")
+        self._table.setRowCount(len(sessions))
+        for row, item in enumerate(sessions):
+            apps = ", ".join(name for name, _ in item.apps[:3]) or "—"
+            values = (
+                f"{item.start:%d.%m}",
+                f"{item.start:%H:%M}–{item.end:%H:%M}",
+                item.title or "Без названия",
+                format_duration(item.work_seconds),
+                format_duration(item.break_seconds),
+                apps,
+            )
+            for column, text in enumerate(values):
+                cell = QTableWidgetItem(text)
+                cell.setToolTip(apps if column == 5 else text)
+                if column in (3, 4):
+                    cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                self._table.setItem(row, column, cell)
+            self._table.setRowHeight(row, 30)
+        self._resize_table(len(sessions))
 
     def _resize_table(self, rows: int) -> None:
         height = 42 + rows * 30

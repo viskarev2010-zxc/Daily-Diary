@@ -6,6 +6,7 @@ import datetime as dt
 from typing import List
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     ForeignKey,
@@ -52,6 +53,16 @@ class Profile(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
         order_by="QuickPreset.id",
+    )
+    focus_sessions: Mapped[List["FocusSession"]] = relationship(
+        back_populates="profile",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    notes: Mapped[List["Note"]] = relationship(
+        back_populates="profile",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
     def __repr__(self) -> str:  # pragma: no cover
@@ -152,3 +163,70 @@ class QuickPreset(Base):
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<QuickPreset {self.id} {self.title!r}>"
+
+
+class FocusSession(Base):
+    """Сессия фокусировки: работа/перерывы + сводка приложений за интервал."""
+
+    __tablename__ = "focus_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), default="")
+    started_at: Mapped[dt.datetime] = mapped_column(DateTime, index=True)
+    ended_at: Mapped[dt.datetime] = mapped_column(DateTime, index=True)
+    work_duration_sec: Mapped[int] = mapped_column(Integer, default=0)
+    break_duration_sec: Mapped[int] = mapped_column(Integer, default=0)
+    tracked_apps_json: Mapped[str] = mapped_column(Text, default="[]")
+
+    profile: Mapped["Profile"] = relationship(back_populates="focus_sessions")
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<FocusSession {self.id} {self.title!r} {self.work_duration_sec}s>"
+
+
+class Note(Base):
+    """Заметка: заголовок, текст и вложения (файлы/папки)."""
+
+    __tablename__ = "notes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime, default=_utcnow, onupdate=_utcnow, index=True
+    )
+
+    profile: Mapped["Profile"] = relationship(back_populates="notes")
+    attachments: Mapped[List["NoteAttachment"]] = relationship(
+        back_populates="note",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="NoteAttachment.id",
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Note {self.id} {self.title!r}>"
+
+
+class NoteAttachment(Base):
+    """Вложение заметки: путь + признак папки."""
+
+    __tablename__ = "note_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    note_id: Mapped[int] = mapped_column(
+        ForeignKey("notes.id", ondelete="CASCADE"), index=True
+    )
+    path: Mapped[str] = mapped_column(Text)
+    is_dir: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    note: Mapped["Note"] = relationship(back_populates="attachments")
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<NoteAttachment {self.id} {self.path!r} dir={self.is_dir}>"
