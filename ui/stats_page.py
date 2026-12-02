@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 
-from PySide6.QtCharts import QChart, QChartView, QPieSeries
-from PySide6.QtCore import QMargins, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -175,6 +174,56 @@ class HeatmapWidget(QWidget):
     def leaveEvent(self, event) -> None:
         QToolTip.hideText()
         super().leaveEvent(event)
+
+
+class DonutChart(QWidget):
+    """Кольцевая диаграмма на QPainter (без QtCharts)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._slices: list[tuple[int, str]] = []
+        self.setMinimumHeight(230)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_slices(self, slices: list[tuple[int, str]]) -> None:
+        self._slices = list(slices)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.fillRect(self.rect(), QColor("#1a1e29"))
+
+        total = sum(seconds for seconds, _ in self._slices)
+        if total <= 0:
+            return
+
+        side = max(10, min(self.width(), self.height()) - 16)
+        radius = side / 2
+        center = self.rect().center()
+        rect = QRectF(
+            center.x() - radius,
+            center.y() - radius,
+            side,
+            side,
+        )
+
+        angle = 90 * 16
+        for seconds, color in self._slices:
+            span = -int(round(seconds / total * 360 * 16))
+            if span == 0:
+                continue
+            painter.setBrush(QColor(color))
+            painter.setPen(QPen(QColor("#1a1e29"), 2))
+            painter.drawPie(rect, angle, span)
+            angle += span
+
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#1a1e29"))
+        hole = radius * 0.55
+        painter.drawEllipse(
+            QRectF(center.x() - hole, center.y() - hole, hole * 2, hole * 2)
+        )
 
 
 class StatsPage(QWidget):
@@ -358,10 +407,7 @@ class StatsPage(QWidget):
         self._chart_title = _card_title("Распределение по приложениям")
         chart_layout.addWidget(self._chart_title)
 
-        self._chart_view = QChartView()
-        self._chart_view.setRenderHint(QPainter.Antialiasing, True)
-        self._chart_view.setBackgroundBrush(QColor("#1a1e29"))
-        self._chart_view.setFrameShape(QFrame.NoFrame)
+        self._chart_view = DonutChart()
         self._chart_view.setMinimumHeight(230)
 
         self._chart_empty = QLabel("Нет данных за выбранный период")
@@ -589,24 +635,8 @@ class StatsPage(QWidget):
         if rest > 0:
             slices.append(("Другие", rest, OTHER_COLOR))
 
-        series = QPieSeries()
-        series.setHoleSize(0.55)
-        series.setPieSize(0.92)
-        for name, seconds, color in slices:
-            piece = series.append(name, seconds)
-            piece.setColor(QColor(color))
-            piece.setBorderColor(QColor("#1a1e29"))
-            piece.setBorderWidth(2)
-            piece.setLabelVisible(False)
-
-        chart = QChart()
-        chart.addSeries(series)
-        chart.setBackgroundVisible(False)
-        chart.setPlotAreaBackgroundVisible(False)
-        chart.legend().setVisible(False)
-        chart.setMargins(QMargins(0, 0, 0, 0))
-        chart.setAnimationOptions(QChart.NoAnimation)
-        self._chart_view.setChart(chart)
+        series = [(seconds, color) for _, seconds, color in slices]
+        self._chart_view.set_slices(series)
 
         for name, seconds, color in slices:
             self._legend_box.addLayout(self._legend_row(name, seconds, color, total))

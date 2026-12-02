@@ -14,6 +14,17 @@ if ICON:
     DATAS.append((ICON, "."))
 EXCLUDES = ["tkinter", "pytest", "setuptools._distutils"]
 
+# Qt-библиотеки, которые приложению не нужны (рисуем только QPainter/QWidgets).
+UNUSED_BINARIES = {"opengl32sw.dll"}
+
+
+def _strip_unused(toc):
+    return [
+        entry
+        for entry in toc
+        if Path(entry[0]).name.lower() not in UNUSED_BINARIES
+    ]
+
 
 def _merge(*tocs):
     merged = {}
@@ -32,6 +43,7 @@ app_analysis = Analysis(
     excludes=EXCLUDES,
     noarchive=False,
 )
+app_analysis.binaries = _strip_unused(app_analysis.binaries)
 app_pyz = PYZ(app_analysis.pure)
 
 app_exe = EXE(
@@ -55,6 +67,7 @@ tracker_analysis = Analysis(
     excludes=EXCLUDES,
     noarchive=False,
 )
+tracker_analysis.binaries = _strip_unused(tracker_analysis.binaries)
 tracker_pyz = PYZ(tracker_analysis.pure)
 
 tracker_exe = EXE(
