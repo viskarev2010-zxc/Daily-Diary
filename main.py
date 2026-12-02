@@ -20,6 +20,7 @@ def main() -> int:
     app.setApplicationName("Daily Diary")
     app.setApplicationDisplayName("Daily Diary")
     app.setOrganizationName("DailyDiary")
+    app.setQuitOnLastWindowClosed(False)
     apply_theme(app)
 
     data_dir().mkdir(parents=True, exist_ok=True)

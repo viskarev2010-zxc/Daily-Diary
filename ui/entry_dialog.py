@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -46,6 +47,22 @@ def _open_attachment(path: str, is_dir: bool) -> None:
         open_folder(path)
     else:
         reveal_in_explorer(path)
+
+
+def _path_key(path: str) -> str:
+    """Ключ для защиты от дубликатов (без учёта регистра на Windows)."""
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def local_paths(mime) -> list[str]:
+    """Локальные файлы и папки из перетаскивания."""
+    if not mime.hasUrls():
+        return []
+    return [
+        url.toLocalFile()
+        for url in mime.urls()
+        if url.isLocalFile() and url.toLocalFile()
+    ]
 
 
 class AttachmentRow(QFrame):
@@ -113,16 +130,24 @@ class AttachmentRow(QFrame):
 
 
 class AttachmentsEditor(QWidget):
-    """Список вложений: файлы и папки (иконка, открытие, удаление)."""
+    """Список вложений: файлы и папки (открытие, удаление, drag & drop)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._items: list[tuple[str, bool]] = []
         self._read_only = False
+        self.setAcceptDrops(True)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(8)
+        root.setSpacing(0)
+
+        self._zone = QFrame()
+        self._zone.setObjectName("AttachDropZone")
+        self._zone.setAttribute(Qt.WA_StyledBackground, True)
+        zone = QVBoxLayout(self._zone)
+        zone.setContentsMargins(10, 8, 10, 8)
+        zone.setSpacing(8)
 
         head = QHBoxLayout()
         head.setSpacing(8)
@@ -143,11 +168,17 @@ class AttachmentsEditor(QWidget):
         head.addStretch(1)
         head.addWidget(self._add_file_btn)
         head.addWidget(self._add_dir_btn)
-        root.addLayout(head)
+        zone.addLayout(head)
+
+        self._empty_hint = QLabel("Перетащите файлы или папки сюда")
+        self._empty_hint.setObjectName("Hint")
+        self._empty_hint.setAlignment(Qt.AlignCenter)
+        zone.addWidget(self._empty_hint)
 
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.NoFrame)
+        self._scroll.setMinimumHeight(104)
         self._scroll.setMaximumHeight(170)
         self._scroll.setVisible(False)
 
@@ -157,7 +188,8 @@ class AttachmentsEditor(QWidget):
         self._rows.setSpacing(6)
         self._rows.addStretch(1)
         self._scroll.setWidget(container)
-        root.addWidget(self._scroll)
+        zone.addWidget(self._scroll)
+        root.addWidget(self._zone)
 
     # ---------------------------------------------------------------- API
     def entries(self) -> list[tuple[str, bool]]:
@@ -165,13 +197,16 @@ class AttachmentsEditor(QWidget):
 
     def set_entries(self, items) -> None:
         cleaned: list[tuple[str, bool]] = []
+        seen: set[str] = set()
         for item in items:
             if isinstance(item, tuple):
                 path, is_dir = item
             else:
                 path, is_dir = item, Path(str(item)).is_dir()
             path = str(path).strip()
-            if path and all(path != existing for existing, _ in cleaned):
+            key = _path_key(path) if path else ""
+            if path and key not in seen:
+                seen.add(key)
                 cleaned.append((path, bool(is_dir)))
         self._items = cleaned
         self._rebuild()
@@ -179,18 +214,73 @@ class AttachmentsEditor(QWidget):
     def set_paths(self, paths) -> None:
         self.set_entries([(str(path), Path(str(path)).is_dir()) for path in paths])
 
+    def add_paths(self, paths) -> int:
+        """Добавить перетащенные пути, пропуская дубликаты."""
+        if self._read_only:
+            return 0
+        added = 0
+        for raw in paths:
+            path = str(raw).strip()
+            if not path:
+                continue
+            key = _path_key(path)
+            if any(_path_key(existing) == key for existing, _ in self._items):
+                continue
+            self._items.append((path, Path(path).is_dir()))
+            added += 1
+        if added:
+            self._rebuild()
+        return added
+
     def set_read_only(self, read_only: bool) -> None:
         self._read_only = read_only
         self._add_file_btn.setVisible(not read_only)
         self._add_dir_btn.setVisible(not read_only)
+        self._set_drop_active(False)
         self._rebuild()
 
+    def set_drop_active(self, active: bool) -> None:
+        self._set_drop_active(active)
+
+    # ------------------------------------------------------- drag & drop
+    def dragEnterEvent(self, event) -> None:
+        if not self._read_only and local_paths(event.mimeData()):
+            self._set_drop_active(True)
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if not self._read_only and local_paths(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:
+        self._set_drop_active(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:
+        self._set_drop_active(False)
+        paths = local_paths(event.mimeData())
+        if not self._read_only and paths:
+            self.add_paths(paths)
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
     # ------------------------------------------------------------ helpers
+    def _set_drop_active(self, active: bool) -> None:
+        if self._zone.property("dropActive") == active:
+            return
+        self._zone.setProperty("dropActive", active)
+        style = self._zone.style()
+        style.unpolish(self._zone)
+        style.polish(self._zone)
+        self._zone.update()
+
     def _add(self, path: str, is_dir: bool) -> None:
-        path = str(path).strip()
-        if path and all(path != existing for existing, _ in self._items):
-            self._items.append((path, is_dir))
-            self._rebuild()
+        self.add_paths([path])
 
     def _pick_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(self, "Прикрепить файлы")
@@ -203,7 +293,8 @@ class AttachmentsEditor(QWidget):
             self._add(str(Path(folder)), True)
 
     def _remove(self, path: str) -> None:
-        self._items = [item for item in self._items if item[0] != path]
+        key = _path_key(path)
+        self._items = [item for item in self._items if _path_key(item[0]) != key]
         self._rebuild()
 
     def _rebuild(self) -> None:
@@ -220,6 +311,7 @@ class AttachmentsEditor(QWidget):
 
         count = len(self._items)
         self._counter.setText("Вложений нет" if count == 0 else f"Вложений: {count}")
+        self._empty_hint.setVisible(count == 0 and not self._read_only)
         self._scroll.setVisible(count > 0)
 
 
@@ -252,6 +344,7 @@ class EntryDialog(QDialog):
 
         self.setMinimumWidth(620)
         self.setModal(True)
+        self.setAcceptDrops(True)
 
         self._build_ui()
 
@@ -274,6 +367,7 @@ class EntryDialog(QDialog):
 
         self.title_edit = QLineEdit()
         self.title_edit.setPlaceholderText("Заголовок, например: Сон, Встреча с командой")
+        self.title_edit.setAcceptDrops(False)
         root.addWidget(_field_label("Заголовок"))
         root.addWidget(self.title_edit)
 
@@ -331,6 +425,7 @@ class EntryDialog(QDialog):
         self.comment_edit = QTextEdit()
         self.comment_edit.setPlaceholderText("Комментарий, детали, ощущения…")
         self.comment_edit.setFixedHeight(90)
+        self.comment_edit.setAcceptDrops(False)
         root.addWidget(_field_label("Комментарий"))
         root.addWidget(self.comment_edit)
 
@@ -371,6 +466,33 @@ class EntryDialog(QDialog):
         buttons.addWidget(self._cancel_btn)
         buttons.addWidget(self._save_btn)
         root.addLayout(buttons)
+
+    # ------------------------------------------------------- drag & drop
+    def dragEnterEvent(self, event) -> None:
+        if not self._read_only and local_paths(event.mimeData()):
+            self.attachments.set_drop_active(True)
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if not self._read_only and local_paths(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:
+        self.attachments.set_drop_active(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:
+        self.attachments.set_drop_active(False)
+        paths = local_paths(event.mimeData())
+        if not self._read_only and paths:
+            self.attachments.add_paths(paths)
+            event.acceptProposedAction()
+            return
+        event.ignore()
 
     def _build_repeat_section(self, root: QVBoxLayout) -> None:
         self._repeat_check = QCheckBox("Повторять по расписанию")

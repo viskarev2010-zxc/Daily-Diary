@@ -10,6 +10,8 @@ DATAS = [
     (str(ROOT / "ui" / "theme.qss"), "ui"),
     (str(ROOT / "ui" / "fonts"), "ui/fonts"),
 ]
+if ICON:
+    DATAS.append((ICON, "."))
 EXCLUDES = ["tkinter", "pytest", "setuptools._distutils"]
 
 

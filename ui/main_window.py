@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QPushButton,
     QStackedWidget,
+    QStyle,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
 
-from core.paths import data_dir
+from core.paths import data_dir, resource_dir
 from core.system_utils import open_folder
 from ui.calendar_page import CalendarPage
 from ui.focus_page import FocusPage
@@ -37,12 +41,16 @@ class MainWindow(QMainWindow):
         self.db = db
         self.profile = profile
         self.switch_requested = False
+        self._force_close = False
+        self._tray_hint_shown = False
 
         self.setWindowTitle(f"Daily Diary — {profile.name}")
         self.resize(1320, 860)
         self.setMinimumSize(1080, 680)
+        self.setWindowIcon(self._app_icon())
 
         self._build_ui()
+        self._build_tray()
 
         shortcut = QShortcut(QKeySequence("Ctrl+N"), self)
         shortcut.activated.connect(self.calendar.add_entry_now)
@@ -162,6 +170,65 @@ class MainWindow(QMainWindow):
         layout.addLayout(info, 1)
         return card
 
+    # ---------------------------------------------------------------- трей
+    def _app_icon(self) -> QIcon:
+        icon_file = resource_dir() / "app.ico"
+        if icon_file.is_file():
+            icon = QIcon(str(icon_file))
+            if not icon.isNull():
+                return icon
+        return self.style().standardIcon(QStyle.SP_ComputerIcon)
+
+    def _build_tray(self) -> None:
+        self._tray = QSystemTrayIcon(self._app_icon(), self)
+        self._tray.setToolTip(f"Daily Diary — {self.profile.name}")
+        self._tray.activated.connect(self._on_tray_activated)
+
+        menu = QMenu(self)
+        open_action = menu.addAction("Открыть Daily Diary")
+        open_action.triggered.connect(self._restore_window)
+        new_action = menu.addAction("+ Новая запись")
+        new_action.triggered.connect(self._new_entry_from_tray)
+        focus_action = menu.addAction("Фокусировка")
+        focus_action.triggered.connect(self._focus_from_tray)
+        menu.addSeparator()
+        switch_action = menu.addAction("Сменить профиль")
+        switch_action.triggered.connect(self._switch_profile)
+        quit_action = menu.addAction("Выход")
+        quit_action.triggered.connect(self._quit_app)
+
+        self._tray_menu = menu
+        self._tray.setContextMenu(menu)
+        self._tray.show()
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self._restore_window()
+
+    def _restore_window(self) -> None:
+        self.showNormal()
+        self.activateWindow()
+        self.raise_()
+
+    def _new_entry_from_tray(self) -> None:
+        self._restore_window()
+        self._show_page(self.stack.indexOf(self.calendar))
+        self.calendar.add_entry_now()
+
+    def _focus_from_tray(self) -> None:
+        self._restore_window()
+        self._show_page(self.stack.indexOf(self.focus))
+
+    def _quit_app(self) -> None:
+        self._force_close = True
+        self._hide_tray()
+        self.close()
+        QApplication.instance().quit()
+
+    def _hide_tray(self) -> None:
+        if hasattr(self, "_tray"):
+            self._tray.hide()
+
     # ----------------------------------------------------------- действия
     def _show_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
@@ -174,9 +241,26 @@ class MainWindow(QMainWindow):
 
     def _switch_profile(self) -> None:
         self.switch_requested = True
+        self._force_close = True
+        self._hide_tray()
         self.close()
+        QApplication.instance().quit()
 
     def closeEvent(self, event) -> None:
+        if not self._force_close and not self.switch_requested:
+            event.ignore()
+            self.hide()
+            if not self._tray_hint_shown:
+                self._tray_hint_shown = True
+                self._tray.showMessage(
+                    "Daily Diary",
+                    "Daily Diary свернут в трей",
+                    QSystemTrayIcon.Information,
+                    3000,
+                )
+            return
+
         if hasattr(self, "focus"):
             self.focus.shutdown()
+        self._hide_tray()
         super().closeEvent(event)

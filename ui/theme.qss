@@ -549,3 +549,15 @@ QLabel#NoteBadge {
     padding: 2px 7px;
 }
 
+
+/* ---------- зона вложений (drag & drop) ---------- */
+
+QFrame#AttachDropZone {
+    border: 1px dashed transparent;
+    background: transparent;
+}
+
+QFrame#AttachDropZone[dropActive="true"] {
+    border: 1px dashed #4f7cf0;
+    background: rgba(79, 124, 240, 24);
+}

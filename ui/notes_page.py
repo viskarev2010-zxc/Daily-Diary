@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from database import crud
-from ui.entry_dialog import AttachmentsEditor
+from ui.entry_dialog import AttachmentsEditor, local_paths
 
 CARD_MIN_WIDTH = 280
 
@@ -108,6 +108,7 @@ class NoteDialog(QDialog):
         profile_id: int,
         note_id: int | None = None,
         parent: QWidget | None = None,
+        initial_attachments: list[str] | None = None,
     ) -> None:
         super().__init__(parent)
         self.db = db
@@ -118,8 +119,11 @@ class NoteDialog(QDialog):
         self.setModal(True)
         self.resize(720, 640)
         self.setMinimumSize(560, 460)
+        self.setAcceptDrops(True)
 
         self._build_ui()
+        if initial_attachments:
+            self.attachments.add_paths(initial_attachments)
         if note_id is not None:
             self._load()
         self.setWindowTitle("Заметка" if note_id is not None else "Новая заметка")
@@ -138,6 +142,7 @@ class NoteDialog(QDialog):
         title_label.setObjectName("FieldLabel")
         self.title_edit = QLineEdit()
         self.title_edit.setPlaceholderText("Короткое название заметки")
+        self.title_edit.setAcceptDrops(False)
         root.addWidget(title_label)
         root.addWidget(self.title_edit)
 
@@ -145,6 +150,7 @@ class NoteDialog(QDialog):
         content_label.setObjectName("FieldLabel")
         self.content_edit = QTextEdit()
         self.content_edit.setPlaceholderText("Текст заметки…")
+        self.content_edit.setAcceptDrops(False)
         root.addWidget(content_label)
         root.addWidget(self.content_edit, 1)
 
@@ -179,6 +185,33 @@ class NoteDialog(QDialog):
         buttons.addWidget(cancel)
         buttons.addWidget(save)
         root.addLayout(buttons)
+
+    # ------------------------------------------------------- drag & drop
+    def dragEnterEvent(self, event) -> None:
+        if local_paths(event.mimeData()):
+            self.attachments.set_drop_active(True)
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if local_paths(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:
+        self.attachments.set_drop_active(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:
+        self.attachments.set_drop_active(False)
+        paths = local_paths(event.mimeData())
+        if paths:
+            self.attachments.add_paths(paths)
+            event.acceptProposedAction()
+            return
+        event.ignore()
 
     # ------------------------------------------------------------ данные
     def _load(self) -> None:
@@ -246,6 +279,7 @@ class NotesPage(QWidget):
         self.profile = profile
         self._cards: list[NoteCard] = []
         self._columns = 0
+        self.setAcceptDrops(True)
 
         self._build_ui()
         self.reload()
@@ -359,6 +393,49 @@ class NotesPage(QWidget):
         dialog = NoteDialog(self.db, self.profile.id, note_id=note_id, parent=self)
         if dialog.exec() == QDialog.Accepted:
             self.reload()
+
+    # ------------------------------------------------------- drag & drop
+    def _set_drop_active(self, active: bool) -> None:
+        if active:
+            self._scroll.setStyleSheet(
+                "QScrollArea { border: 1px dashed #4f7cf0;"
+                " background: rgba(79, 124, 240, 24); }"
+            )
+        else:
+            self._scroll.setStyleSheet("")
+
+    def dragEnterEvent(self, event) -> None:
+        if local_paths(event.mimeData()):
+            self._set_drop_active(True)
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if local_paths(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:
+        self._set_drop_active(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:
+        self._set_drop_active(False)
+        paths = local_paths(event.mimeData())
+        if not paths:
+            event.ignore()
+            return
+        dialog = NoteDialog(
+            self.db,
+            self.profile.id,
+            parent=self,
+            initial_attachments=paths,
+        )
+        if dialog.exec() == QDialog.Accepted:
+            self.reload()
+        event.acceptProposedAction()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
