@@ -561,3 +561,28 @@ QFrame#AttachDropZone[dropActive="true"] {
     border: 1px dashed #4f7cf0;
     background: rgba(79, 124, 240, 24);
 }
+
+/* ---------- радиокнопки ---------- */
+
+QRadioButton {
+    color: #c6cfe4;
+    spacing: 8px;
+    background: transparent;
+}
+
+QRadioButton::indicator {
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    border: 1px solid #3a4152;
+    background: #141821;
+}
+
+QRadioButton::indicator:hover {
+    border-color: #4f7cf0;
+}
+
+QRadioButton::indicator:checked {
+    border: 4px solid #4f7cf0;
+    background: #141821;
+}

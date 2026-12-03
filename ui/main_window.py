@@ -20,11 +20,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core import settings_store
 from core.paths import data_dir, resource_dir
 from core.system_utils import open_folder
 from ui.calendar_page import CalendarPage
 from ui.focus_page import FocusPage
 from ui.notes_page import NotesPage
+from ui.settings_page import SettingsPage
 from ui.stats_page import StatsPage
 
 NAV_ITEMS = [
@@ -32,6 +34,7 @@ NAV_ITEMS = [
     ("Заметки", True),
     ("Фокусировка", True),
     ("Статистика", True),
+    ("Настройки", True),
 ]
 
 
@@ -69,11 +72,13 @@ class MainWindow(QMainWindow):
         self.notes = NotesPage(self.db, self.profile)
         self.focus = FocusPage(self.db, self.profile)
         self.stats = StatsPage(self.db, self.profile)
+        self.settings = SettingsPage(self.db, self.profile)
         self._pages = {
             "Календарь": self.calendar,
             "Заметки": self.notes,
             "Фокусировка": self.focus,
             "Статистика": self.stats,
+            "Настройки": self.settings,
         }
 
         root.addWidget(self._build_sidebar())
@@ -248,19 +253,24 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if not self._force_close and not self.switch_requested:
-            event.ignore()
-            self.hide()
-            if not self._tray_hint_shown:
-                self._tray_hint_shown = True
-                self._tray.showMessage(
-                    "Daily Diary",
-                    "Daily Diary свернут в трей",
-                    QSystemTrayIcon.Information,
-                    3000,
-                )
-            return
+            if settings_store.get_close_behavior() == settings_store.CLOSE_TRAY:
+                event.ignore()
+                self.hide()
+                if not self._tray_hint_shown:
+                    self._tray_hint_shown = True
+                    self._tray.showMessage(
+                        "Daily Diary",
+                        "Daily Diary свернут в трей",
+                        QSystemTrayIcon.Information,
+                        3000,
+                    )
+                return
+            self._force_close = True
 
         if hasattr(self, "focus"):
             self.focus.shutdown()
+        if hasattr(self, "settings"):
+            self.settings.shutdown()
         self._hide_tray()
         super().closeEvent(event)
+        QApplication.instance().quit()
