@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -34,6 +34,8 @@ from core.time_utils import (
     shift_anchor,
 )
 from database import crud
+from ui import theme
+from ui.anim import make_shadow
 
 PALETTE = [
     "#4F7CF0", "#4CAF87", "#E0A458", "#E5686C",
@@ -52,6 +54,7 @@ def _card() -> tuple[QFrame, QVBoxLayout]:
     frame = QFrame()
     frame.setObjectName("Card")
     frame.setAttribute(Qt.WA_StyledBackground, True)
+    make_shadow(frame, blur=14, dy=2, alpha=60)
     layout = QVBoxLayout(frame)
     layout.setContentsMargins(18, 16, 18, 16)
     layout.setSpacing(10)
@@ -78,6 +81,7 @@ class HeatmapWidget(QWidget):
         self._grid_start: date | None = None
         self._period_start: date | None = None
         self._period_end: date | None = None
+        self._hover_day: date | None = None
 
         self.setMouseTracking(True)
         self.setFixedHeight(7 * (self.CELL + self.GAP))
@@ -140,8 +144,8 @@ class HeatmapWidget(QWidget):
         if self._grid_start is None:
             return
 
-        empty = QColor("#232838")
-        outside = QColor("#1a1e29")
+        empty = theme.qcolor("heat_empty")
+        outside = theme.qcolor("heat_outside")
         step = self.CELL + self.GAP
         for col in range(self.WEEKS):
             for row in range(7):
@@ -159,8 +163,20 @@ class HeatmapWidget(QWidget):
                         painter.setBrush(color)
                 painter.drawRoundedRect(rect, 2.5, 2.5)
 
+        if self._hover_day is not None:
+            offset = (self._hover_day - self._grid_start).days
+            col, row = offset // 7, offset % 7
+            if 0 <= col < self.WEEKS:
+                rect = QRectF(col * step, row * step, self.CELL, self.CELL)
+                painter.setBrush(Qt.NoBrush)
+                painter.setPen(QPen(theme.qcolor("accent"), 1.5))
+                painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 2.5, 2.5)
+
     def mouseMoveEvent(self, event) -> None:
         day = self._cell_day(event.position().x(), event.position().y())
+        if day != self._hover_day:
+            self._hover_day = day
+            self.update()
         if day is None:
             QToolTip.hideText()
         else:
@@ -173,6 +189,9 @@ class HeatmapWidget(QWidget):
 
     def leaveEvent(self, event) -> None:
         QToolTip.hideText()
+        if self._hover_day is not None:
+            self._hover_day = None
+            self.update()
         super().leaveEvent(event)
 
 
@@ -182,17 +201,45 @@ class DonutChart(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._slices: list[tuple[int, str]] = []
+        self._progress = 1.0
+        self._animated_once = False
+        self._anim: QVariantAnimation | None = None
         self.setMinimumHeight(230)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def set_slices(self, slices: list[tuple[int, str]]) -> None:
         self._slices = list(slices)
+        if not self._slices:
+            self._animated_once = False
+        elif not self._animated_once:
+            self._animated_once = True
+            self._start_animation()
+        self.update()
+
+    def _start_animation(self) -> None:
+        if self._anim is not None and (
+            self._anim.state() == QVariantAnimation.State.Running
+        ):
+            self._anim.stop()
+        self._progress = 0.0
+        anim = QVariantAnimation(self)
+        anim.setDuration(theme.DURATION["chart"])
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(theme.EASING["out_cubic"])
+        anim.valueChanged.connect(self._on_progress)
+        anim.start()
+        self._anim = anim
+
+    def _on_progress(self, value) -> None:
+        self._progress = float(value)
         self.update()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillRect(self.rect(), QColor("#1a1e29"))
+        background = theme.qcolor("card")
+        painter.fillRect(self.rect(), background)
 
         total = sum(seconds for seconds, _ in self._slices)
         if total <= 0:
@@ -210,16 +257,16 @@ class DonutChart(QWidget):
 
         angle = 90 * 16
         for seconds, color in self._slices:
-            span = -int(round(seconds / total * 360 * 16))
+            span = -int(round(seconds / total * 360 * 16 * self._progress))
             if span == 0:
                 continue
             painter.setBrush(QColor(color))
-            painter.setPen(QPen(QColor("#1a1e29"), 2))
+            painter.setPen(QPen(background, 2))
             painter.drawPie(rect, angle, span)
             angle += span
 
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#1a1e29"))
+        painter.setBrush(background)
         hole = radius * 0.55
         painter.drawEllipse(
             QRectF(center.x() - hole, center.y() - hole, hole * 2, hole * 2)
@@ -319,7 +366,7 @@ class StatsPage(QWidget):
 
         self._tracker_dot = QLabel("●")
         self._tracker_dot.setStyleSheet(
-            "color: #5a6274; font-size: 13pt; background: transparent;"
+            f"color: {theme.color('muted')}; font-size: 13pt; background: transparent;"
         )
         self._tracker_text = QLabel("Трекер остановлен")
         self._tracker_text.setObjectName("Hint")
@@ -602,7 +649,8 @@ class StatsPage(QWidget):
             )
             name = QLabel(preset.title)
             name.setStyleSheet(
-                "background: transparent; font-weight: 600; color: #e8ecf6;"
+                f"background: transparent; font-weight: 600;"
+                f" color: {theme.color('title')};"
             )
             total = QLabel(format_duration(sum(days.values())))
             total.setObjectName("Hint")
@@ -695,8 +743,10 @@ class StatsPage(QWidget):
             bar.setTextVisible(False)
             bar.setFixedHeight(6)
             bar.setStyleSheet(
-                "QProgressBar { background: #232838; border: none; border-radius: 0; }"
-                f"QProgressBar::chunk {{ background: {color}; border-radius: 0; }}"
+                "QProgressBar {"
+                f" background: {theme.color('heat_empty')}; border: none;"
+                " border-radius: 4px; }"
+                f"QProgressBar::chunk {{ background: {color}; border-radius: 4px; }}"
             )
 
             block.addLayout(top)
@@ -817,35 +867,44 @@ class StatsPage(QWidget):
         self._tracker_btn.setEnabled(True)
         self._update_tracker_ui()
 
-    def _update_tracker_ui(self) -> None:
+    def _update_tracker_ui(self, force: bool = False) -> None:
         running = tracker_state.is_running()
-        if running == self._tracker_running:
+        if running == self._tracker_running and not force:
             return
         self._tracker_running = running
 
         if running:
             self._tracker_dot.setStyleSheet(
-                "color: #4CAF87; font-size: 13pt; background: transparent;"
+                f"color: {theme.color('success')}; font-size: 13pt;"
+                " background: transparent;"
             )
             self._tracker_text.setText("Трекер работает")
             self._tracker_btn.setText("Остановить")
             self._tracker_btn.setStyleSheet(
-                "QPushButton { background: transparent; border: 1px solid #3d2a30;"
-                " color: #e5686c; border-radius: 0; padding: 6px 14px; }"
-                "QPushButton:hover { background: #2a1c22; }"
+                "QPushButton { background: transparent;"
+                f" border: 1px solid {theme.color('danger')};"
+                f" color: {theme.color('danger')}; border-radius: 8px;"
+                " padding: 6px 14px; }"
+                f"QPushButton:hover {{ background: {theme.color('danger_soft')}; }}"
             )
         else:
             self._tracker_dot.setStyleSheet(
-                "color: #5a6274; font-size: 13pt; background: transparent;"
+                f"color: {theme.color('muted')}; font-size: 13pt;"
+                " background: transparent;"
             )
             self._tracker_text.setText("Трекер остановлен")
             self._tracker_btn.setText("Запустить")
+            accent = theme.color("accent")
             self._tracker_btn.setStyleSheet(
-                "QPushButton { background: #4f7cf0; border: 1px solid #4f7cf0;"
-                " color: #ffffff; font-weight: 600; border-radius: 0;"
-                " padding: 6px 14px; }"
-                "QPushButton:hover { background: #5f8bf5; }"
+                f"QPushButton {{ background: {accent};"
+                f" border: 1px solid {accent}; color: #ffffff; font-weight: 600;"
+                " border-radius: 8px; padding: 6px 14px; }"
+                f"QPushButton:hover {{ background: {theme.color('accent_hover')}; }}"
             )
+
+    def refresh_theme(self) -> None:
+        self._update_tracker_ui(force=True)
+        self._refresh()
 
     def _on_tick(self) -> None:
         self._tick += 1

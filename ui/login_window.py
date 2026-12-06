@@ -153,7 +153,6 @@ class LoginWindow(QDialog):
             "• Отдельные данные для профилей"
         )
         features.setObjectName("HeroText")
-        features.setStyleSheet("color: #a7b0c6; line-height: 160%;")
 
         version = QLabel("v1.0 · локальное хранение")
         version.setObjectName("BrandSub")

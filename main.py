@@ -8,11 +8,12 @@ from PySide6.QtWidgets import QApplication, QDialog
 
 from core.active_session import clear_active_profile, set_active_profile
 from core.paths import data_dir
+from core import settings_store
 from database import crud
 from database.connection import Database
 from ui.login_window import LoginWindow
 from ui.main_window import MainWindow
-from ui.styles import apply_theme
+from ui.theme import apply_theme
 
 
 def main() -> int:
@@ -21,7 +22,7 @@ def main() -> int:
     app.setApplicationDisplayName("Daily Diary")
     app.setOrganizationName("DailyDiary")
     app.setQuitOnLastWindowClosed(False)
-    apply_theme(app)
+    apply_theme(app, settings_store.get_theme())
 
     data_dir().mkdir(parents=True, exist_ok=True)
     db = Database()

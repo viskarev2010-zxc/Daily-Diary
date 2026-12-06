@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
 from core import tracker_state
 from core.time_utils import format_duration
 from database import crud
+from ui import theme
+from ui.anim import make_shadow
 
 try:  # системный звук Windows
     import winsound
@@ -60,6 +62,30 @@ def _notify(parent: QWidget, title: str, text: str, button: str) -> None:
     box.setWindowTitle(title)
     box.setText(text)
     box.addButton(button, QMessageBox.AcceptRole)
+    box.setWindowOpacity(0.0)
+
+    fade = QPropertyAnimation(box, b"windowOpacity", box)
+    fade.setDuration(theme.DURATION["notify"])
+    fade.setStartValue(0.0)
+    fade.setEndValue(1.0)
+    fade.setEasingCurve(theme.EASING["out_cubic"])
+
+    def start() -> None:
+        window = parent.window() if parent is not None else None
+        if window is not None:
+            frame = window.frameGeometry()
+            target = QPoint(frame.center().x() - box.width() // 2, frame.top() + 80)
+        else:
+            target = box.pos()
+        slide = QPropertyAnimation(box, b"pos", box)
+        slide.setDuration(theme.DURATION["notify"])
+        slide.setStartValue(target + QPoint(0, -16))
+        slide.setEndValue(target)
+        slide.setEasingCurve(theme.EASING["out_cubic"])
+        slide.start()
+        fade.start()
+
+    QTimer.singleShot(0, start)
     box.exec()
 
 
@@ -183,6 +209,7 @@ class FocusPage(QWidget):
         card.setObjectName("Card")
         card.setAttribute(Qt.WA_StyledBackground, True)
         self._settings_card = card
+        make_shadow(card, blur=14, dy=2, alpha=60)
 
         grid = QGridLayout(card)
         grid.setContentsMargins(18, 16, 18, 16)
@@ -242,6 +269,7 @@ class FocusPage(QWidget):
         card = QFrame()
         card.setObjectName("Card")
         card.setAttribute(Qt.WA_StyledBackground, True)
+        make_shadow(card, blur=16, dy=3, alpha=65)
 
         layout = QVBoxLayout(card)
         layout.setContentsMargins(24, 24, 24, 22)
@@ -254,10 +282,7 @@ class FocusPage(QWidget):
 
         self._timer_label = QLabel("00:00")
         self._timer_label.setAlignment(Qt.AlignCenter)
-        self._timer_label.setStyleSheet(
-            "background: transparent; color: #f2f5fc;"
-            " font-size: 46pt; font-weight: 700;"
-        )
+        self._style_timer_label()
 
         self._progress = QProgressBar()
         self._progress.setRange(0, 1000)
@@ -472,6 +497,16 @@ class FocusPage(QWidget):
         self._update_display()
 
     # ------------------------------------------------------------ отрисовка
+    def _style_timer_label(self) -> None:
+        self._timer_label.setStyleSheet(
+            f"background: transparent; color: {theme.color('title')};"
+            " font-size: 46pt; font-weight: 700;"
+        )
+
+    def refresh_theme(self) -> None:
+        self._style_timer_label()
+        self.update()
+
     def shutdown(self) -> None:
         """Закрытие приложения: остановить таймер и трекер, начатый фокусировкой."""
         if self._state == "idle":

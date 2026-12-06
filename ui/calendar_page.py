@@ -4,8 +4,16 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 
-from PySide6.QtCore import QDate, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import (
+    QAbstractAnimation,
+    QDate,
+    QRectF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QButtonGroup,
     QDialog,
@@ -22,6 +30,8 @@ from PySide6.QtWidgets import (
 from core.time_utils import next_full_hour
 from database import crud
 from database.crud import EntryData
+from ui import theme
+from ui.anim import HoverShadow, fade_in, press_opacity
 from ui.entry_dialog import EntryDialog
 from ui.presets_dialog import PresetsDialog
 
@@ -145,11 +155,13 @@ class EntryBlock(QFrame):
         if not color.isValid():
             color = QColor("#5B8DEF")
         r, g, b = color.red(), color.green(), color.blue()
+        radius = theme.RADIUS["small"]
         self.setStyleSheet(
             f"#EntryBlock {{ background: rgba({r}, {g}, {b}, 46);"
-            f" border-left: 3px solid {color.name()}; border-radius: 0; }}"
+            f" border-left: 3px solid {color.name()}; border-radius: {radius}px; }}"
             f"#EntryBlock:hover {{ background: rgba({r}, {g}, {b}, 82); }}"
         )
+        HoverShadow(self, blur=8, hover_blur=18, dy=1, hover_dy=3, alpha=70)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(7, 3, 5, 3)
@@ -157,12 +169,13 @@ class EntryBlock(QFrame):
 
         time_label = QLabel(f"{start:%H:%M}–{end:%H:%M}")
         time_label.setStyleSheet(
-            "background: transparent; color: #c6cfe4; font-size: 7.5pt;"
+            f"background: transparent; color: {theme.color('entry_time')};"
+            " font-size: 7.5pt;"
         )
         title_label = QLabel(entry.title)
         title_label.setWordWrap(True)
         title_label.setStyleSheet(
-            "background: transparent; color: #ffffff;"
+            f"background: transparent; color: {theme.color('entry_text')};"
             " font-size: 8.5pt; font-weight: 600;"
         )
         for label in (time_label, title_label):
@@ -173,7 +186,8 @@ class EntryBlock(QFrame):
         if entry.attachments:
             clip = QLabel(f"📎 {len(entry.attachments)}")
             clip.setStyleSheet(
-                "background: transparent; color: #c6cfe4; font-size: 7.5pt;"
+                f"background: transparent; color: {theme.color('entry_time')};"
+                " font-size: 7.5pt;"
             )
             clip.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             layout.addWidget(clip)
@@ -206,9 +220,11 @@ class GhostBlock(QFrame):
         if not color.isValid():
             color = QColor("#5B8DEF")
         r, g, b = color.red(), color.green(), color.blue()
+        radius = theme.RADIUS["small"]
         self.setStyleSheet(
             f"#GhostBlock {{ background: rgba({r}, {g}, {b}, 16);"
-            f" border: 1px dashed rgba({r}, {g}, {b}, 110); border-radius: 0; }}"
+            f" border: 1px dashed rgba({r}, {g}, {b}, 110);"
+            f" border-radius: {radius}px; }}"
         )
 
 
@@ -319,21 +335,63 @@ class TimeScale(QWidget):
 
         for hour in range(24):
             y = hour * HOUR_HEIGHT
-            painter.setPen(QColor("#7d869b"))
+            painter.setPen(theme.qcolor("muted"))
             painter.drawText(
                 QRectF(0, y - 9, TIME_GUTTER - 14, 18),
                 Qt.AlignRight | Qt.AlignVCenter,
                 f"{hour:02d}:00",
             )
-            painter.setPen(QColor("#2a3040"))
+            painter.setPen(theme.qcolor("grid_strong"))
             painter.drawLine(TIME_GUTTER - 10, y, TIME_GUTTER, y)
 
-        painter.setPen(QColor("#7d869b"))
+        painter.setPen(theme.qcolor("muted"))
         painter.drawText(
             QRectF(0, 24 * HOUR_HEIGHT - 18, TIME_GUTTER - 14, 18),
             Qt.AlignRight | Qt.AlignVCenter,
             "24:00",
         )
+
+
+class NowLine(QWidget):
+    """Пульсирующая линия текущего времени поверх колонок."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._alpha = 0.4
+        self._anim = QVariantAnimation(self)
+        self._anim.setStartValue(0.4)
+        self._anim.setEndValue(0.8)
+        self._anim.setDuration(theme.DURATION["pulse"])
+        self._anim.setEasingCurve(theme.EASING["in_out_sine"])
+        self._anim.setLoopCount(-1)
+        self._anim.valueChanged.connect(self._on_value)
+        self._anim.currentLoopChanged.connect(self._on_loop)
+        self._anim.start()
+
+    def _on_loop(self, loop: int) -> None:
+        direction = (
+            QAbstractAnimation.Direction.Backward
+            if loop % 2
+            else QAbstractAnimation.Direction.Forward
+        )
+        self._anim.setDirection(direction)
+
+    def _on_value(self, value) -> None:
+        self._alpha = float(value)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        color = theme.qcolor("now")
+        color.setAlphaF(self._alpha)
+        painter.setPen(QPen(color, 2))
+        y = self.height() / 2
+        painter.drawLine(0, int(y), self.width(), int(y))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(color)
+        painter.drawEllipse(QRectF(0, y - 3, 6, 6))
 
 
 class TimelineWidget(QWidget):
@@ -353,6 +411,25 @@ class TimelineWidget(QWidget):
             column = DayColumn(QDate.currentDate(), self)
             root.addWidget(column, 1)
             self.columns.append(column)
+
+        self._now_line = NowLine(self)
+        self._now_line.raise_()
+        self._now_timer = QTimer(self)
+        self._now_timer.setInterval(60_000)
+        self._now_timer.timeout.connect(self._update_now)
+        self._now_timer.start()
+        QTimer.singleShot(0, self._update_now)
+
+    def _update_now(self) -> None:
+        now = datetime.now()
+        y = int(_minutes_of_day(now) / 60 * HOUR_HEIGHT)
+        width = max(1, self.width() - TIME_GUTTER)
+        self._now_line.setGeometry(TIME_GUTTER, y - 1, width, 3)
+        self._now_line.raise_()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._update_now()
 
 
 class CalendarPage(QWidget):
@@ -489,6 +566,11 @@ class CalendarPage(QWidget):
         if button is not None:
             button.setChecked(True)
         self.reload()
+        if getattr(self, "_mode_fade", None) is not None:
+            self._mode_fade.stop()
+        self._mode_fade = fade_in(
+            self.timeline, start=0.35, end=1.0, duration=theme.DURATION["fade"]
+        )
 
     def _default_slot(self) -> tuple[date, int]:
         if self._mode == "plan":
@@ -527,12 +609,15 @@ class CalendarPage(QWidget):
         button = QPushButton(f"+ {preset.title}")
         button.setObjectName("Preset")
         button.setCursor(Qt.PointingHandCursor)
+        radius = theme.RADIUS["control"]
         button.setStyleSheet(
             f"QPushButton#Preset {{ background: rgba({r}, {g}, {b}, 28);"
-            f" border: 1px solid rgba({r}, {g}, {b}, 110); color: #e8ecf6;"
-            f" border-radius: 0; padding: 6px 12px; font-size: 9pt; }}"
+            f" border: 1px solid rgba({r}, {g}, {b}, 110);"
+            f" color: {theme.color('entry_text')};"
+            f" border-radius: {radius}px; padding: 6px 12px; font-size: 9pt; }}"
             f"QPushButton#Preset:hover {{ background: rgba({r}, {g}, {b}, 62); }}"
         )
+        press_opacity(button)
         button.clicked.connect(lambda _=False, p=preset: self._quick_add(p))
         return button
 
@@ -583,14 +668,15 @@ class CalendarPage(QWidget):
         for label, day in zip(self._day_headers, days):
             label.setText(f"{DAY_NAMES[day.weekday()]}   {day.day:02d}.{day.month:02d}")
             if day == today:
+                accent = theme.color("accent")
                 label.setStyleSheet(
-                    "color: #7aa2ff; font-weight: 700; font-size: 9.5pt;"
-                    " border-bottom: 2px solid #4f7cf0; background: transparent;"
+                    f"color: {accent}; font-weight: 700; font-size: 9.5pt;"
+                    f" border-bottom: 2px solid {accent}; background: transparent;"
                 )
             else:
                 label.setStyleSheet(
-                    "color: #98a2b8; font-weight: 600; font-size: 9.5pt;"
-                    " background: transparent;"
+                    f"color: {theme.color('hint')}; font-weight: 600;"
+                    " font-size: 9.5pt; background: transparent;"
                 )
 
         self.range_label.setText(_week_range_text(self._week_start))
@@ -612,6 +698,11 @@ class CalendarPage(QWidget):
             )
 
     # ------------------------------------------------------------ события
+    def refresh_theme(self) -> None:
+        self._refresh_week()
+        self._reload_presets()
+        self.timeline.update()
+
     def _on_new_entry(self, qday: QDate, hour: int) -> None:
         day = date(qday.year(), qday.month(), qday.day())
         if self._mode == "plan":

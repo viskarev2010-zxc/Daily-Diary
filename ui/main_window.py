@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import (
+    QAbstractAnimation,
+    QPoint,
+    QPropertyAnimation,
+    QParallelAnimationGroup,
+    QTimer,
+    Qt,
+)
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -23,6 +31,7 @@ from PySide6.QtWidgets import (
 from core import settings_store
 from core.paths import data_dir, resource_dir
 from core.system_utils import open_folder
+from ui import theme
 from ui.calendar_page import CalendarPage
 from ui.focus_page import FocusPage
 from ui.notes_page import NotesPage
@@ -46,6 +55,10 @@ class MainWindow(QMainWindow):
         self.switch_requested = False
         self._force_close = False
         self._tray_hint_shown = False
+        self._page_anim: QParallelAnimationGroup | None = None
+        self._page_anim_widget: QWidget | None = None
+        self._nav_indicator: QWidget | None = None
+        self._nav_anim: QPropertyAnimation | None = None
 
         self.setWindowTitle(f"Daily Diary — {profile.name}")
         self.resize(1320, 860)
@@ -54,6 +67,8 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._build_tray()
+        self.settings.theme_changed.connect(self._apply_theme)
+        QTimer.singleShot(0, self._sync_nav_indicator)
 
         shortcut = QShortcut(QKeySequence("Ctrl+N"), self)
         shortcut.activated.connect(self.calendar.add_entry_now)
@@ -102,6 +117,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(sub)
         layout.addSpacing(20)
 
+        self._nav_indicator = QWidget(sidebar)
+        self._nav_indicator.setObjectName("NavIndicator")
+        self._nav_indicator.setAttribute(Qt.WA_StyledBackground, True)
+        self._nav_indicator.hide()
+
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
         self._nav_buttons: dict[int, QPushButton] = {}
@@ -123,6 +143,9 @@ class MainWindow(QMainWindow):
                     first_enabled = False
             self._nav_group.addButton(button)
             layout.addWidget(button)
+
+        if self._nav_indicator is not None:
+            self._nav_indicator.lower()
 
         layout.addStretch(1)
 
@@ -146,34 +169,40 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(10)
 
-        avatar = QLabel(self.profile.name[:1].upper())
-        avatar.setAlignment(Qt.AlignCenter)
-        avatar.setFixedSize(36, 36)
-        avatar.setStyleSheet(
-            "background: #4f7cf0; border-radius: 18px; color: #ffffff;"
-            " font-weight: 700; font-size: 12pt;"
-        )
+        self._avatar_label = QLabel(self.profile.name[:1].upper())
+        self._avatar_label.setAlignment(Qt.AlignCenter)
+        self._avatar_label.setFixedSize(36, 36)
 
         info = QVBoxLayout()
         info.setSpacing(0)
-        name = QLabel(self.profile.name)
-        name.setStyleSheet("background: transparent; font-weight: 600; color: #f2f5fc;")
+        self._name_label = QLabel(self.profile.name)
 
-        switch_btn = QPushButton("Сменить профиль")
-        switch_btn.setCursor(Qt.PointingHandCursor)
-        switch_btn.setStyleSheet(
-            "QPushButton { background: transparent; border: none; padding: 0;"
-            " text-align: left; color: #7aa2ff; font-size: 8.5pt; }"
-            "QPushButton:hover { color: #a6c0ff; }"
-        )
-        switch_btn.clicked.connect(self._switch_profile)
+        self._switch_btn = QPushButton("Сменить профиль")
+        self._switch_btn.setCursor(Qt.PointingHandCursor)
+        self._switch_btn.clicked.connect(self._switch_profile)
+        self._style_profile_card()
 
-        info.addWidget(name)
-        info.addWidget(switch_btn)
+        info.addWidget(self._name_label)
+        info.addWidget(self._switch_btn)
 
-        layout.addWidget(avatar)
+        layout.addWidget(self._avatar_label)
         layout.addLayout(info, 1)
         return card
+
+    def _style_profile_card(self) -> None:
+        accent = theme.color("accent")
+        self._avatar_label.setStyleSheet(
+            f"background: {accent}; border-radius: 18px; color: #ffffff;"
+            " font-weight: 700; font-size: 12pt;"
+        )
+        self._name_label.setStyleSheet(
+            f"background: transparent; font-weight: 600; color: {theme.color('title')};"
+        )
+        self._switch_btn.setStyleSheet(
+            "QPushButton { background: transparent; border: none; padding: 0;"
+            f" text-align: left; color: {accent}; font-size: 8.5pt; }}"
+            f"QPushButton:hover {{ color: {theme.color('accent_hover')}; }}"
+        )
 
     # ---------------------------------------------------------------- трей
     def _app_icon(self) -> QIcon:
@@ -236,13 +265,115 @@ class MainWindow(QMainWindow):
 
     # ----------------------------------------------------------- действия
     def _show_page(self, index: int) -> None:
-        self.stack.setCurrentIndex(index)
+        self._move_nav_indicator(index)
         button = self._nav_buttons.get(index)
         if button is not None:
             button.setChecked(True)
+
+        current = self.stack.currentIndex()
+        if index == current and self._page_anim is None:
+            page = self.stack.widget(index)
+            if hasattr(page, "on_shown"):
+                page.on_shown()
+            return
+
+        self._animate_page(index)
         page = self.stack.widget(index)
         if hasattr(page, "on_shown"):
             page.on_shown()
+
+    def _animate_page(self, index: int) -> None:
+        self._stop_page_anim()
+        widget = self.stack.widget(index)
+        if widget is None:
+            return
+        self.stack.setCurrentIndex(index)
+
+        effect = QGraphicsOpacityEffect(widget)
+        widget.setGraphicsEffect(effect)
+        fade = QPropertyAnimation(effect, b"opacity", self)
+        fade.setDuration(theme.DURATION["page"])
+        fade.setStartValue(0.0)
+        fade.setEndValue(1.0)
+        fade.setEasingCurve(theme.EASING["out_cubic"])
+
+        target = widget.pos()
+        slide = QPropertyAnimation(widget, b"pos", self)
+        slide.setDuration(theme.DURATION["page"])
+        slide.setStartValue(QPoint(target.x() + theme.PAGE_SLIDE, target.y()))
+        slide.setEndValue(target)
+        slide.setEasingCurve(theme.EASING["out_cubic"])
+
+        group = QParallelAnimationGroup(self)
+        group.addAnimation(fade)
+        group.addAnimation(slide)
+        group.finished.connect(self._on_page_anim_done)
+        self._page_anim = group
+        self._page_anim_widget = widget
+        group.start()
+
+    def _on_page_anim_done(self) -> None:
+        if self._page_anim_widget is not None:
+            self._page_anim_widget.setGraphicsEffect(None)
+        self._page_anim_widget = None
+        self._page_anim = None
+
+    def _stop_page_anim(self) -> None:
+        if self._page_anim is not None:
+            self._page_anim.stop()
+            self._page_anim = None
+        if self._page_anim_widget is not None:
+            self._page_anim_widget.setGraphicsEffect(None)
+            self._page_anim_widget = None
+
+    def _sync_nav_indicator(self) -> None:
+        indicator = getattr(self, "_nav_indicator", None)
+        buttons = getattr(self, "_nav_buttons", None)
+        stack = getattr(self, "stack", None)
+        if indicator is None or buttons is None or stack is None:
+            return
+        button = buttons.get(stack.currentIndex())
+        if button is None:
+            return
+        indicator.setGeometry(button.geometry())
+        indicator.show()
+        indicator.lower()
+
+    def _move_nav_indicator(self, index: int) -> None:
+        indicator = self._nav_indicator
+        button = self._nav_buttons.get(index)
+        if indicator is None or button is None:
+            return
+        target = button.geometry()
+        if not indicator.isVisible():
+            indicator.setGeometry(target)
+            indicator.show()
+            indicator.lower()
+            return
+        if self._nav_anim is not None and (
+            self._nav_anim.state() == QAbstractAnimation.State.Running
+        ):
+            self._nav_anim.stop()
+        anim = QPropertyAnimation(indicator, b"geometry", self)
+        anim.setDuration(theme.DURATION["nav"])
+        anim.setStartValue(indicator.geometry())
+        anim.setEndValue(target)
+        anim.setEasingCurve(theme.EASING["out_cubic"])
+        anim.start()
+        self._nav_anim = anim
+
+    def _apply_theme(self, mode: str) -> None:
+        theme.apply_theme(QApplication.instance(), mode)
+        self._style_profile_card()
+        if self._nav_indicator is not None:
+            self._nav_indicator.update()
+        for page in self._pages.values():
+            if hasattr(page, "refresh_theme"):
+                page.refresh_theme()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_nav_indicator()
 
     def _switch_profile(self) -> None:
         self.switch_requested = True

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from database import crud
+from ui.anim import HoverShadow, stagger_in
 from ui.entry_dialog import AttachmentsEditor, local_paths
 
 CARD_MIN_WIDTH = 280
@@ -279,6 +280,7 @@ class NotesPage(QWidget):
         self.profile = profile
         self._cards: list[NoteCard] = []
         self._columns = 0
+        self._stagger_anim = None
         self.setAcceptDrops(True)
 
         self._build_ui()
@@ -336,6 +338,10 @@ class NotesPage(QWidget):
         with self.db.session() as session:
             notes = crud.list_notes(session, self.profile.id, query)
 
+        if self._stagger_anim is not None:
+            self._stagger_anim.stop()
+            self._stagger_anim = None
+
         while self._grid.count():
             item = self._grid.takeAt(0)
             widget = item.widget()
@@ -366,6 +372,24 @@ class NotesPage(QWidget):
         self._count_label.setText(f"Заметок: {len(notes)}")
         self._columns = 0
         self._reflow()
+
+        if self.isVisible():
+            self._stagger_anim = stagger_in(self._cards, on_done=self._decorate_card)
+            for card in self._cards[8:]:
+                self._decorate_card(card)
+        else:
+            for card in self._cards:
+                self._decorate_card(card)
+
+    @staticmethod
+    def _decorate_card(card: NoteCard) -> None:
+        if getattr(card, "_hover_shadow", None) is None:
+            card._hover_shadow = HoverShadow(
+                card, blur=10, hover_blur=22, dy=2, hover_dy=5, alpha=70
+            )
+
+    def refresh_theme(self) -> None:
+        self.reload()
 
     def _reflow(self) -> None:
         if not self._cards:
