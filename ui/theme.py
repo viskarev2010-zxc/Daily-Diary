@@ -22,13 +22,11 @@ DURATION = {
     "hover": 120,
     "stagger": 24,
     "chart": 340,
-    "pulse": 1500,
     "fade": 150,
     "notify": 180,
 }
 EASING = {
     "out_cubic": QEasingCurve.Type.OutCubic,
-    "in_out_sine": QEasingCurve.Type.InOutSine,
 }
 PAGE_SLIDE = 10
 RADIUS = {"card": 12, "control": 8, "small": 8, "badge": 8}

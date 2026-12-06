@@ -4,15 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 
-from PySide6.QtCore import (
-    QAbstractAnimation,
-    QDate,
-    QRectF,
-    Qt,
-    QTimer,
-    QVariantAnimation,
-    Signal,
-)
+from PySide6.QtCore import QDate, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -353,39 +345,17 @@ class TimeScale(QWidget):
 
 
 class NowLine(QWidget):
-    """Пульсирующая линия текущего времени поверх колонок."""
+    """Статичная линия текущего времени поверх колонок."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self._alpha = 0.4
-        self._anim = QVariantAnimation(self)
-        self._anim.setStartValue(0.4)
-        self._anim.setEndValue(0.8)
-        self._anim.setDuration(theme.DURATION["pulse"])
-        self._anim.setEasingCurve(theme.EASING["in_out_sine"])
-        self._anim.setLoopCount(-1)
-        self._anim.valueChanged.connect(self._on_value)
-        self._anim.currentLoopChanged.connect(self._on_loop)
-        self._anim.start()
-
-    def _on_loop(self, loop: int) -> None:
-        direction = (
-            QAbstractAnimation.Direction.Backward
-            if loop % 2
-            else QAbstractAnimation.Direction.Forward
-        )
-        self._anim.setDirection(direction)
-
-    def _on_value(self, value) -> None:
-        self._alpha = float(value)
-        self.update()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         color = theme.qcolor("now")
-        color.setAlphaF(self._alpha)
+        color.setAlphaF(0.7)
         painter.setPen(QPen(color, 2))
         y = self.height() / 2
         painter.drawLine(0, int(y), self.width(), int(y))
