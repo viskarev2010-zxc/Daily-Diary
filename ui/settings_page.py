@@ -1,4 +1,4 @@
-"""Вкладка «Настройки»: трекер, поведение при закрытии, папка данных."""
+"""Вкладка «Настройки»: трекер, оформление и папка данных."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def _card_title(text: str) -> QLabel:
 
 
 class SettingsPage(QWidget):
-    """Настройки трекера, оформления, закрытия окна и папки данных."""
+    """Настройки трекера, оформления и папки данных."""
 
     theme_changed = Signal(str)
 
@@ -105,19 +105,6 @@ class SettingsPage(QWidget):
             theme_layout.addWidget(radio)
         root.addWidget(theme_card)
 
-        close_card, close_layout = _card()
-        close_layout.addWidget(_card_title("При закрытии окна"))
-        self._quit_radio = QRadioButton("Закрывать полностью")
-        self._tray_radio = QRadioButton("Сворачивать в трей")
-        for radio in (self._quit_radio, self._tray_radio):
-            radio.setCursor(Qt.PointingHandCursor)
-            radio.toggled.connect(self._on_behavior_toggled)
-            close_layout.addWidget(radio)
-        close_hint = QLabel("Режим применяется при нажатии на крестик.")
-        close_hint.setObjectName("Hint")
-        close_layout.addWidget(close_hint)
-        root.addWidget(close_card)
-
         folder_btn = QPushButton("📁   Открыть папку данных")
         folder_btn.setObjectName("Ghost")
         folder_btn.setCursor(Qt.PointingHandCursor)
@@ -129,11 +116,6 @@ class SettingsPage(QWidget):
 
     # ------------------------------------------------------------ данные
     def _load_settings(self) -> None:
-        behavior = settings_store.get_close_behavior()
-        if behavior == settings_store.CLOSE_TRAY:
-            self._tray_radio.setChecked(True)
-        else:
-            self._quit_radio.setChecked(True)
         if settings_store.get_theme() == settings_store.THEME_LIGHT:
             self._light_radio.setChecked(True)
         else:
@@ -149,16 +131,6 @@ class SettingsPage(QWidget):
         )
         settings_store.set_theme(mode)
         self.theme_changed.emit(mode)
-
-    def _on_behavior_toggled(self, checked: bool) -> None:
-        if not checked:
-            return
-        value = (
-            settings_store.CLOSE_TRAY
-            if self._tray_radio.isChecked()
-            else settings_store.CLOSE_QUIT
-        )
-        settings_store.set_close_behavior(value)
 
     def _sync_tracker(self) -> None:
         running = tracker_state.is_running()

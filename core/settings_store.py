@@ -9,11 +9,9 @@ from pathlib import Path
 from core.paths import data_dir
 
 SETTINGS_FILENAME = "settings.json"
-CLOSE_QUIT = "quit"
-CLOSE_TRAY = "tray"
 THEME_DARK = "dark"
 THEME_LIGHT = "light"
-DEFAULTS = {"close_behavior": CLOSE_QUIT, "theme": THEME_DARK}
+DEFAULTS = {"theme": THEME_DARK}
 
 
 def settings_path() -> Path:
@@ -26,11 +24,8 @@ def load() -> dict:
     except (OSError, ValueError):
         data = {}
     result = dict(DEFAULTS)
-    if isinstance(data, dict):
-        if data.get("close_behavior") in (CLOSE_QUIT, CLOSE_TRAY):
-            result["close_behavior"] = data["close_behavior"]
-        if data.get("theme") in (THEME_DARK, THEME_LIGHT):
-            result["theme"] = data["theme"]
+    if isinstance(data, dict) and data.get("theme") in (THEME_DARK, THEME_LIGHT):
+        result["theme"] = data["theme"]
     return result
 
 
@@ -42,14 +37,6 @@ def save(settings: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)
-
-
-def get_close_behavior() -> str:
-    return load()["close_behavior"]
-
-
-def set_close_behavior(value: str) -> None:
-    save({"close_behavior": value if value in (CLOSE_QUIT, CLOSE_TRAY) else CLOSE_QUIT})
 
 
 def get_theme() -> str:

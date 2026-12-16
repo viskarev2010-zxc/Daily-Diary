@@ -21,7 +21,7 @@ def main() -> int:
     app.setApplicationName("Daily Diary")
     app.setApplicationDisplayName("Daily Diary")
     app.setOrganizationName("DailyDiary")
-    app.setQuitOnLastWindowClosed(False)
+    app.setQuitOnLastWindowClosed(True)
     apply_theme(app, settings_store.get_theme())
 
     data_dir().mkdir(parents=True, exist_ok=True)
